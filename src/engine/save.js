@@ -58,6 +58,12 @@ export function createDefaultSave(slotId = 1) {
     mithril: 0,
     // Per-character Mirror of Galadriel skill ranks: heroMirrorRanks[heroId][skillId] = rank
     heroMirrorRanks: createDefaultHeroMirrorRanks(),
+    // Spoiler-free Bestiary & Boss Chronicle discovery tracking
+    encountered: {
+      bosses: [],
+      enemies: [],
+      miniBosses: [],
+    },
     onboarding: {
       introSeen: false,
       pickedHero: false,
@@ -90,6 +96,18 @@ function normalizeSave(parsed, slotId = 1) {
       ? { introSeen: false, pickedHero: true, pickedWeapon: true, completed: true }
       : { ...def.onboarding };
 
+  const defeatedBosses = { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) };
+  const prevEnc = (parsed.encountered && typeof parsed.encountered === 'object') ? parsed.encountered : {};
+  const encBosses = new Set(Array.isArray(prevEnc.bosses) ? prevEnc.bosses : []);
+  for (const [bId, beat] of Object.entries(defeatedBosses)) {
+    if (beat) encBosses.add(bId);
+  }
+  const encountered = {
+    bosses: Array.from(encBosses),
+    enemies: Array.from(new Set(Array.isArray(prevEnc.enemies) ? prevEnc.enemies : [])),
+    miniBosses: Array.from(new Set(Array.isArray(prevEnc.miniBosses) ? prevEnc.miniBosses : [])),
+  };
+
   const merged = {
     ...def,
     ...parsed,
@@ -97,8 +115,9 @@ function normalizeSave(parsed, slotId = 1) {
     lastPlayed: parsed.lastPlayed || Date.now(),
     unlockedHeroes: Array.from(new Set([...def.unlockedHeroes, ...(parsed.unlockedHeroes || [])])),
     unlockedWeapons: Array.from(new Set([...def.unlockedWeapons, ...(parsed.unlockedWeapons || [])])),
-    defeatedBosses: { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) },
+    defeatedBosses,
     heroMirrorRanks,
+    encountered,
     onboarding: { ...defaultOnboarding, ...(parsed.onboarding || {}) },
     stats: { ...def.stats, ...(parsed.stats || {}) },
   };
@@ -230,6 +249,21 @@ export function persistSave(save) {
     localStorage.setItem(getSlotKey(slotId), JSON.stringify(save));
     setActiveSlot(slotId);
   } catch {}
+}
+
+export function recordEncounter(save, category, id) {
+  if (!save || !id) return false;
+  if (!save.encountered || typeof save.encountered !== 'object') {
+    save.encountered = { bosses: [], enemies: [], miniBosses: [] };
+  }
+  if (!Array.isArray(save.encountered[category])) {
+    save.encountered[category] = [];
+  }
+  if (!save.encountered[category].includes(id)) {
+    save.encountered[category].push(id);
+    return true;
+  }
+  return false;
 }
 
 export function getHeroSkillRank(save, heroId, skillId) {

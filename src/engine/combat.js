@@ -8,7 +8,7 @@ import { HOBBIT_ENCOUNTERS, SHIRE_SHOP } from '../data/hobbits.js';
 import { ARENA, BOSS_ARENA, HUB_ARENA, clampToArena } from './renderer.js';
 import { getControlScheme } from './input.js';
 import { sound } from './audio.js';
-import { unlockBossRewards, getHeroSkillRank } from './save.js';
+import { unlockBossRewards, getHeroSkillRank, persistSave, recordEncounter } from './save.js';
 
 function dist(x1, y1, x2, y2) {
   return Math.hypot(x2 - x1, y2 - y1);
@@ -620,7 +620,8 @@ export class CombatEngine {
 
     this.vfx.clearCombat();
     this.vfx.seedAmbient(s.bounds.rx * 2.2, s.bounds.ry * 2.2, s.biome.palette.particleColor, 85);
-    sound.startAmbient(s.biome.id);
+    const musicTrack = isBonus ? 'hobbit' : s.isBossRoom ? 'boss' : s.biome.id;
+    sound.startAmbient(musicTrack);
 
     // Pick distinct layout per combat room (1..3) so every combat chamber in an Act looks unique!
     const layoutSlot = isBonus ? 1 : s.combatWinsInAct > 0 ? Math.min(3, s.combatWinsInAct + 1) : chamber;
@@ -808,6 +809,7 @@ export class CombatEngine {
   }
 
   createMiniBoss(def, x, y, hpScale = 1) {
+    recordEncounter(this.save, 'miniBosses', def.id);
     const scaledRadius = Math.round(def.radius * 1.14);
     const pos = this.findSafeSpawn(x, y, scaledRadius);
     return {
@@ -973,6 +975,7 @@ export class CombatEngine {
 
   createEnemy(typeId, x, y, hpScale = 1) {
     const def = ENEMY_TYPES[typeId] || ENEMY_TYPES.orc;
+    recordEncounter(this.save, 'enemies', def.id);
     return {
       id: `${typeId}_${Math.random().toString(36).slice(2, 8)}`,
       typeId,
@@ -1021,6 +1024,9 @@ export class CombatEngine {
   spawnBoss(bossId) {
     const s = this.state;
     const def = BOSS_DEFINITIONS[bossId];
+    if (recordEncounter(this.save, 'bosses', bossId)) {
+      persistSave(this.save);
+    }
 
     s.bossShared = {
       bossId,
@@ -1243,13 +1249,16 @@ export class CombatEngine {
     // Hobbit Aid and Merry & Pippin's Shop are bonus rooms and NEVER reduce the 3 required combat rooms.
     if (s.combatWinsInAct >= 3) {
       const bossDef = BOSS_DEFINITIONS[s.biome.bossId];
+      const seenBoss =
+        Boolean(this.save && this.save.defeatedBosses && this.save.defeatedBosses[s.biome.bossId]) ||
+        Boolean(this.save && this.save.encountered && Array.isArray(this.save.encountered.bosses) && this.save.encountered.bosses.includes(s.biome.bossId));
       s.doors = [
         {
           x: 0,
           y: -bounds.ry + 6,
           color: '#ef4444',
           icon: '☠',
-          label: `BOSS: ${bossDef.name}`,
+          label: seenBoss ? `BOSS: ${bossDef.name}` : `BOSS CHAMBER • ${s.biome.shortName}`,
           hovered: false,
           action: { type: 'boss' },
         },

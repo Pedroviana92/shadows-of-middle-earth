@@ -231,7 +231,10 @@ function setupInputs() {
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
 
+  window.addEventListener('pointerdown', () => sound.unlock(), { passive: true });
+
   window.addEventListener('keydown', (e) => {
+    sound.unlock();
     input.notifyKeyboardActivity();
     combat.keys.add(e.code);
 

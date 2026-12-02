@@ -1,5 +1,6 @@
 import { CHARACTERS, getCharacterById } from '../data/characters.js';
 import { WEAPONS, WEAPON_GROUPS, getWeaponById, getWeaponAffinity } from '../data/weapons.js';
+import { ENEMY_TYPES, MINIBOSS_TYPES, BOSS_DEFINITIONS } from '../data/enemies.js';
 import { getHeroMirrorSkills } from '../data/mirror.js';
 import { generateBoonChoices, applyBoonChoice, recomputeRunModifiers, EXCLUSIVE_GROUPS } from '../data/boons.js';
 import { SHIRE_SHOP } from '../data/hobbits.js';
@@ -601,26 +602,26 @@ export class GameUI {
 
       <div class="prologue-lead">
         Three thousand years after Isildur cut the <b>One Ring</b> from the Dark Lord's hand, <b>Sauron</b> stirs once more behind the Black Gate of Mordor.
-        His spirit gathers ancient evils across Middle-earth — waking the <b>Nazgûl</b>, corrupting <b>Saruman of Isengard</b>, and whispering temptation into the hearts of Men — so that he may reclaim the Ring and return in full terrible form.<br/><br/>
-        <b>Your Quest:</b> From the sanctuary of <b>Rivendell</b>, you must embark through four perilous realms of dungeon rooms, vanquish Sauron's champions, and defeat the Dark Lord himself before his return consumes Middle-earth. Should you fall in battle, Rivendell will recall you — spend earned <b>Mithril Shards</b> at the <b>Mirror of Galadriel</b> to grow stronger for the next attempt.
+        His malice spreads across Middle-earth — waking ancient creatures in the deep places of the world, poisoning the hearts of the mighty, and marshaling armies of shadow so that he may reclaim the Ring and return in full terrible form.<br/><br/>
+        <b>Your Quest:</b> From the sanctuary of <b>Rivendell</b>, you must embark through four perilous realms of dungeon rooms, uncover hidden relics, and defeat the shadowed guardians barring the road to Mount Doom before Sauron's return consumes Middle-earth. Should you fall in battle, Rivendell will recall you — spend earned <b>Mithril Shards</b> at the <b>Mirror of Galadriel</b> to grow stronger for the next attempt.
       </div>
 
       <div class="saga-grid">
         <div class="saga-card">
           <h4>Act I · Mines of Moria &amp; Amon Hen</h4>
-          <p>Brave the dark Dwarven corridors of Khazad-dûm, uncover hidden relics, and face a Ring-corrupted <b>Boromir</b> — protect <b>Frodo &amp; Sam</b> at all costs!</p>
+          <p>Delve into the shadow-choked Dwarven halls of Khazad-dûm, navigate ancient corridors and crypts, and confront an unexpected trial at the edge of the Great River.</p>
         </div>
         <div class="saga-card">
           <h4>Act II · Weathertop (Amon Sûl)</h4>
-          <p>Climb the windswept watchtower ruins and pierce the shadow-illusions of <b>The Nazgûl</b> to strike down the true Ringwraith.</p>
+          <p>Ascend the windswept watchtower ruins of the North where restless shadows and spectral dread gather beneath a cold moon.</p>
         </div>
         <div class="saga-card">
           <h4>Act III · Isengard (Orthanc)</h4>
-          <p>Storm the blazing iron foundries of <b>Saruman the White</b>, breaking his arcane barriers and Uruk-hai warhost.</p>
+          <p>Breach the iron foundries and siege-yards of the Ring of Isengard, where smoke, fire, and dark sorcery forge an army of war.</p>
         </div>
         <div class="saga-card">
           <h4>Act IV · Mordor (Mount Doom)</h4>
-          <p>Cross the volcanic caldera of Gorgoroth and vanquish <b>Sauron</b> himself — tracking his ash footprints when he slips on the One Ring!</p>
+          <p>Cross the volcanic ash-plains of Gorgoroth to the shadow of Barad-dûr and halt the Dark Lord's return once and for all.</p>
         </div>
       </div>
 
@@ -1113,47 +1114,134 @@ export class GameUI {
   }
 
   renderCodexStationModal() {
-    const b = this.save.defeatedBosses;
-    const st = this.save.stats;
+    const b = this.save.defeatedBosses || {};
+    const st = this.save.stats || { runsAttempted: 0, runsCleared: 0 };
+    const enc = this.save.encountered || { bosses: [], enemies: [], miniBosses: [] };
+    const seenBosses = new Set([...(enc.bosses || []), ...Object.keys(b).filter((k) => b[k])]);
+    const seenEnemies = new Set(enc.enemies || []);
+    const seenMiniBosses = new Set(enc.miniBosses || []);
+
+    const bossEntries = [
+      {
+        id: 'boromir',
+        act: 'Act I',
+        realm: 'Mines of Moria & Amon Hen',
+        title: 'Corrupted Boromir (Amon Hen)',
+        desc: 'Ensnared by the Ring’s temptation, Boromir hunts Frodo & Sam across Amon Hen! Protect both Hobbits at all costs while breaking his Uruk-hai ambush.',
+        rewards: 'Unlocks Boromir, Blade & Shield, and Twin Blades!',
+      },
+      {
+        id: 'nazgul',
+        act: 'Act II',
+        realm: 'Weathertop (Amon Sûl)',
+        title: 'The Nazgûl (Weathertop)',
+        desc: 'Starts as 1 Ringwraith and manifests up to 3 identical Nazgûl with separate life bars — only ONE is real!',
+        rewards: 'Unlocks Lothlórien Greatbow & Battle-Axe!',
+      },
+      {
+        id: 'saruman',
+        act: 'Act III',
+        realm: 'Ring of Isengard (Orthanc)',
+        title: 'Saruman the White (Isengard)',
+        desc: 'Raises immune Orthanc barriers, summons Orcs & Uruk-hai, and unleashes Storm Frenzy.',
+        rewards: 'Unlocks Gandalf, Rohirrim Sabre, Explosive Bow, Wizard Staff & War-Spear!',
+      },
+      {
+        id: 'sauron',
+        act: 'Act IV',
+        realm: 'Mordor (Mount Doom)',
+        title: 'Sauron, The Dark Lord (Mordor)',
+        desc: 'Wields the Great Mace, Lidless Eye, and slips on THE ONE RING to turn invisible for devastating ambushes!',
+        rewards: 'Unlocks Galadriel, Isildur, Greatsword, Star-Glass, War-Hammer & The One Ring!',
+      },
+    ];
+
+    const bossCardsHtml = bossEntries
+      .map((entry) => {
+        const defeated = Boolean(b[entry.id]);
+        const seen = seenBosses.has(entry.id);
+        if (!seen) {
+          return `
+            <div class="boss-tracker-card boss-unseen">
+              <h4>${entry.act} Guardian: ??? <span class="badge-unseen">UNSEEN</span></h4>
+              <p>An unknown guardian awaits beyond <b>${entry.realm}</b>. Confront this foe in battle to uncover its entry in Elrond’s Chronicle.</p>
+            </div>
+          `;
+        }
+        return `
+          <div class="boss-tracker-card">
+            <h4>${entry.act} Boss: ${entry.title} <span class="${defeated ? 'badge-done' : 'badge-seen'}">${defeated ? '✓ VANQUISHED' : 'ENCOUNTERED'}</span></h4>
+            <p>${entry.desc} ${defeated ? `<b>${entry.rewards}</b>` : `<span style="color:#fde047;">Defeat this guardian to claim new heroes &amp; arms!</span>`}</p>
+          </div>
+        `;
+      })
+      .join('');
+
+    const totalFoes = Object.keys(ENEMY_TYPES).length + Object.keys(MINIBOSS_TYPES).length;
+    const discoveredCards = [];
+
+    for (const mbId of seenMiniBosses) {
+      const mb = MINIBOSS_TYPES[mbId];
+      if (!mb) continue;
+      discoveredCards.push(`
+        <div class="bestiary-chip miniboss-chip">
+          <span class="bestiary-dot" style="background:${mb.accent || '#fbbf24'};"></span>
+          <div>
+            <div class="bestiary-name">👑 ${mb.name} <span class="bestiary-tag tag-mb">MINI-BOSS</span></div>
+            <div class="bestiary-meta">${mb.subtitle} · HP ${mb.hp}</div>
+          </div>
+        </div>
+      `);
+    }
+
+    for (const eId of seenEnemies) {
+      const en = ENEMY_TYPES[eId];
+      if (!en) continue;
+      const role = en.preferredDist ? 'Ranged / Caster' : en.armor > 0 ? 'Armored Bruiser' : 'Skirmisher';
+      discoveredCards.push(`
+        <div class="bestiary-chip">
+          <span class="bestiary-dot" style="background:${en.accent || en.color};"></span>
+          <div>
+            <div class="bestiary-name">${en.name}</div>
+            <div class="bestiary-meta">${role} · HP ${en.hp}${en.armor > 0 ? ` · Armor ${en.armor}` : ''}</div>
+          </div>
+        </div>
+      `);
+    }
+
+    const discoveredCount = discoveredCards.length;
+    const undiscoveredCount = Math.max(0, totalFoes - discoveredCount);
+    const bestiaryHtml =
+      discoveredCount > 0
+        ? `<div class="bestiary-grid">${discoveredCards.join('')}</div>
+           ${undiscoveredCount > 0 ? `<div class="bestiary-mystery">…and ${undiscoveredCount} undiscovered creature${undiscoveredCount === 1 ? '' : 's'} still lurking in the shadows of Middle-earth.</div>` : '<div class="bestiary-mystery" style="color:#4ade80;">✦ Complete Bestiary! You have encountered every foe in Middle-earth.</div>'}`
+        : `<div class="bestiary-empty">No foes encountered yet. Embark through the Northern Gates into the Mines of Moria — every enemy, Mini-Boss, and Guardian you face will be chronicled here without spoilers.</div>`;
 
     this.modalBox.innerHTML = `
       <div class="station-modal-bar">
         <div>
-          <div class="eyebrow" style="color:#f472b6;">RIVENDELL • ELROND'S CHRONICLE</div>
-          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">The Quest to Mordor &amp; Four Bosses</h2>
+          <div class="eyebrow" style="color:#f472b6;">RIVENDELL • ELROND'S CHRONICLE &amp; BESTIARY</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">Guardians &amp; Foes Encountered (${seenBosses.size} / 4 Guardians · ${discoveredCount} / ${totalFoes} Foes)</h2>
         </div>
         <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Return to Courtyard (${this.controlScheme.back})</button>
       </div>
       <div class="codex-content">
         <div>
-          <div class="boss-tracker-card">
-            <h4>Act I Boss: Corrupted Boromir (Amon Hen) <span class="${b.boromir ? 'badge-done' : 'badge-todo'}">${b.boromir ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
-            <p>Boromir falls under the Ring’s spell and hunts Frodo &amp; Sam! Protect both Hobbits at all costs while breaking his Uruk-hai ambush. <b>Unlocks Boromir, Blade &amp; Shield, and Twin Blades!</b></p>
-          </div>
-          <div class="boss-tracker-card">
-            <h4>Act II Boss: The Nazgûl (Weathertop) <span class="${b.nazgul ? 'badge-done' : 'badge-todo'}">${b.nazgul ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
-            <p>Starts as 1 Ringwraith and manifests up to 3 identical Nazgûl with separate life bars—only ONE is real! <b>Unlocks Lothlórien Greatbow &amp; Battle-Axe!</b></p>
-          </div>
-          <div class="boss-tracker-card">
-            <h4>Act III Boss: Saruman the White (Isengard) <span class="${b.saruman ? 'badge-done' : 'badge-todo'}">${b.saruman ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
-            <p>Raises immune Orthanc barriers, summons Orcs &amp; Uruk-hai, and unleashes Storm Frenzy. <b>Unlocks Gandalf, Rohirrim Sabre, Explosive Bow, Wizard Staff &amp; War-Spear!</b></p>
-          </div>
-          <div class="boss-tracker-card">
-            <h4>Act IV Boss: Sauron, The Dark Lord (Mordor) <span class="${b.sauron ? 'badge-done' : 'badge-todo'}">${b.sauron ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
-            <p>Wields the Great Mace, Lidless Eye, and slips on THE ONE RING to turn invisible for devastating ambushes! <b>Unlocks Galadriel, Isildur, Greatsword, Star-Glass, War-Hammer &amp; The One Ring!</b></p>
-          </div>
+          <div class="codex-section-title">REALM GUARDIANS (${seenBosses.size} / 4 DISCOVERED)</div>
+          ${bossCardsHtml}
+          <div class="codex-section-title" style="margin-top:14px;">FOES &amp; MINI-BOSSES ENCOUNTERED (${discoveredCount} / ${totalFoes})</div>
+          ${bestiaryHtml}
         </div>
         <div class="hero-detail">
           <h3 style="font-family:var(--font-display);color:var(--gold-bright);">Chronicle of Runs</h3>
           <div class="stat-chips" style="grid-template-columns:1fr 1fr;">
             <div class="stat-chip"><span>Runs Attempted</span><b>${st.runsAttempted}</b></div>
-            <div class="stat-chip"><span>Sauron Defeated</span><b>${st.runsCleared}</b></div>
+            <div class="stat-chip"><span>Campaign Victories</span><b>${st.runsCleared}</b></div>
             <div class="stat-chip"><span>Heroes Unlocked</span><b>${this.save.unlockedHeroes.length} / 7</b></div>
             <div class="stat-chip"><span>Weapons Unlocked</span><b>${this.save.unlockedWeapons.length} / ${WEAPONS.length}</b></div>
           </div>
-          <div class="kit-item"><b>History of the Shadow:</b> Three millennia after the War of the Last Alliance, Sauron's spirit stirs behind the Black Gate — bending the Nine Nazgûl, Saruman of Isengard, and even the hearts of Men toward the One Ring. Only by cleaving through Moria, Weathertop, Isengard, and Mordor can the Fellowship prevent his full return.</div>
+          <div class="kit-item"><b>History of the Shadow:</b> Three millennia after the War of the Last Alliance, Sauron's spirit stirs behind the Black Gate of Mordor. Only by cleaving through four perilous realms can the Fellowship halt his return.</div>
           <div class="kit-item"><b>Rivendell Courtyard:</b> Visit the <b>Fellowship Council</b> (West) to pick a Hero, the <b>Armory</b> (East) to pick a Weapon, and the <b>Mirror of Galadriel</b> (Southwest) to spend Mithril Shards before stepping through the <b>Northern Gates</b>!</div>
-          <div class="kit-item"><b>Hobbit Companions:</b> Seek out Frodo, Samwise, Bilbo, and Merry &amp; Pippin’s Supply Cart between chambers—bonus sanctuaries never reduce your 3 combat rooms!</div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
             <button id="codex-replay-prologue" class="ghost-btn">📖 Replay Story Prologue</button>
           </div>
