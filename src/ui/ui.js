@@ -3,7 +3,14 @@ import { WEAPONS, WEAPON_GROUPS, getWeaponById, getWeaponAffinity } from '../dat
 import { getHeroMirrorSkills } from '../data/mirror.js';
 import { generateBoonChoices, applyBoonChoice, recomputeRunModifiers, EXCLUSIVE_GROUPS } from '../data/boons.js';
 import { SHIRE_SHOP } from '../data/hobbits.js';
-import { persistSave, getHeroSkillRank, setHeroSkillRank } from '../engine/save.js';
+import {
+  persistSave,
+  getHeroSkillRank,
+  setHeroSkillRank,
+  listSaveSlots,
+  deleteSlot,
+  getActiveSlot,
+} from '../engine/save.js';
 import { sound } from '../engine/audio.js';
 import { getControlScheme } from '../engine/input.js';
 import { buildPortraitSVG } from './portraits.js';
@@ -29,6 +36,9 @@ export class GameUI {
     onOpenPrologue,
     onOpenControls,
     onRunInteractClick,
+    onLoadSlot,
+    onNewSlot,
+    onOpenTitleScreen,
   }) {
     this.save = save;
     this.onStartRun = onStartRun;
@@ -39,7 +49,12 @@ export class GameUI {
     this.onOpenPrologue = onOpenPrologue;
     this.onOpenControls = onOpenControls;
     this.onRunInteractClick = onRunInteractClick;
+    this.onLoadSlot = onLoadSlot;
+    this.onNewSlot = onNewSlot;
+    this.onOpenTitleScreen = onOpenTitleScreen;
 
+    this.titleScreen = document.getElementById('title-screen');
+    this.titlePanel = document.getElementById('title-panel');
     this.hubHud = document.getElementById('hub-hud');
     this.hud = document.getElementById('hud');
     this.modalOverlay = document.getElementById('modal-overlay');
@@ -62,8 +77,15 @@ export class GameUI {
     this.activeStationId = null;
     this.activePauseState = null;
     this.activeSpecialModal = null; // 'prologue' | 'controls' | null
+    this.confirmDeleteSlot = null;
 
     this.bindEvents();
+  }
+
+  setSave(nextSave) {
+    this.save = nextSave;
+    this.previewHeroId = null;
+    this.previewWeaponId = null;
   }
 
   ensureOnboarding() {
@@ -177,7 +199,10 @@ export class GameUI {
     if (this.interactPromptKey) this.interactPromptKey.textContent = sc.interact;
     if (this.runInteractKey) this.runInteractKey.textContent = sc.interact;
 
-    // 5. Live-refresh open Pause, Controls, Prologue, or Station modal so commands update immediately!
+    // 5. Live-refresh open Title Screen, Pause, Controls, Prologue, or Station modal so commands update immediately!
+    if (this.titleScreen && !this.titleScreen.classList.contains('hidden')) {
+      this.renderTitleScreen();
+    }
     if (this.modalOverlay && !this.modalOverlay.classList.contains('hidden')) {
       if (this.activeSpecialModal === 'prologue') {
         this.openPrologueModal();
@@ -210,6 +235,13 @@ export class GameUI {
     if (this.runInteractPrompt) {
       this.runInteractPrompt.addEventListener('click', () => {
         if (this.onRunInteractClick) this.onRunInteractClick();
+      });
+    }
+
+    const hubSavesBtn = document.getElementById('btn-hub-saves');
+    if (hubSavesBtn) {
+      hubSavesBtn.addEventListener('click', () => {
+        if (this.onOpenTitleScreen) this.onOpenTitleScreen();
       });
     }
 
@@ -246,9 +278,203 @@ export class GameUI {
     if (runMute) runMute.addEventListener('click', toggleMute);
   }
 
+  // ---------------- TITLE SCREEN (NEW GAME / LOAD GAME SAVE SLOTS) ----------------
+
+  formatSlotTime(ts) {
+    if (!ts) return 'New Chronicle';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return 'Played just now';
+    if (diffSec < 3600) return `Played ${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `Played ${Math.floor(diffSec / 3600)}h ago`;
+    try {
+      return `Played ${new Date(ts).toLocaleDateString()}`;
+    } catch {
+      return 'Saved Chronicle';
+    }
+  }
+
+  showTitleScreen() {
+    this.confirmDeleteSlot = null;
+    if (this.hud) this.hud.classList.add('hidden');
+    if (this.hubHud) this.hubHud.classList.add('hidden');
+    this.closeModal();
+    this.hideCelebration();
+    if (this.titleScreen) {
+      this.titleScreen.classList.remove('hidden');
+      this.renderTitleScreen();
+    }
+  }
+
+  hideTitleScreen() {
+    this.confirmDeleteSlot = null;
+    if (this.titleScreen) this.titleScreen.classList.add('hidden');
+  }
+
+  renderTitleScreen() {
+    if (!this.titlePanel) return;
+    const slots = listSaveSlots();
+    const activeSlotId = getActiveSlot();
+    const roman = { 1: 'I', 2: 'II', 3: 'III' };
+    const sc = this.controlScheme;
+    const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
+    const existingSlots = slots.filter((s) => !s.empty);
+    const hasAnySave = existingSlots.length > 0;
+    const continueSlot =
+      existingSlots.find((s) => s.slotId === activeSlotId) || existingSlots[0] || null;
+    const firstEmptySlot = slots.find((s) => s.empty) || null;
+
+    const cardsHtml = slots
+      .map((entry) => {
+        const num = entry.slotId;
+        const label = `CHRONICLE ${roman[num] || num}`;
+        const isActive = !entry.empty && num === activeSlotId;
+        if (entry.empty) {
+          return `
+            <div class="save-slot-card empty">
+              <div>
+                <div class="slot-head">
+                  <span>${label}</span>
+                  <span class="slot-status-pill empty-pill">EMPTY SLOT</span>
+                </div>
+                <div class="slot-empty-body">
+                  <div class="slot-empty-icon">💍</div>
+                  <b>Fresh First-Time Adventure</b><br/>
+                  Begin in Rivendell with the Story Prologue, Aragorn, Legolas &amp; Gimli, and guided weapon setup.
+                </div>
+              </div>
+              <div class="slot-actions">
+                <button class="primary-cta" data-new-slot="${num}">✦ NEW GAME</button>
+              </div>
+            </div>
+          `;
+        }
+
+        const sum = entry.summary;
+        const hero = getCharacterById(sum.heroId);
+        const weapon = getWeaponById(sum.weaponId);
+        const isConfirming = this.confirmDeleteSlot === num;
+
+        return `
+          <div class="save-slot-card ${isActive ? 'active-slot' : ''}">
+            <div>
+              <div class="slot-head">
+                <span>${label}</span>
+                <span class="slot-status-pill">${isActive ? 'LAST PLAYED' : 'SAVED'}</span>
+              </div>
+              <div class="slot-hero-row">
+                ${buildPortraitSVG(hero)}
+                <div>
+                  <div class="slot-hero-name">${hero.name}</div>
+                  <div class="slot-meta-sub">${weapon.icon} ${weapon.shortName} · ${this.formatSlotTime(sum.lastPlayed)}</div>
+                </div>
+              </div>
+              <div class="slot-stats-grid">
+                <div class="slot-stat"><span>Mithril</span><b>◆ ${sum.mithril}</b></div>
+                <div class="slot-stat"><span>Bosses</span><b>${sum.bossesDefeated} / 4</b></div>
+                <div class="slot-stat"><span>Heroes</span><b>${sum.heroesCount} / 7</b></div>
+                <div class="slot-stat"><span>Weapons</span><b>${sum.weaponsCount} / ${WEAPONS.length}</b></div>
+              </div>
+            </div>
+            <div class="slot-actions">
+              <button class="primary-cta" data-load-slot="${num}">▶ LOAD GAME</button>
+              <button class="danger-btn ${isConfirming ? 'confirming' : ''}" data-delete-slot="${num}">
+                ${isConfirming ? 'Confirm?' : '↺ Delete'}
+              </button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.titlePanel.innerHTML = `
+      <div class="title-hero-head">
+        <div class="title-eyebrow">THE THIRD AGE OF MIDDLE-EARTH • ACTION ROGUELIKE</div>
+        <h1 class="title-main">SHADOWS OF MIDDLE-EARTH</h1>
+        <p class="title-tagline">
+          ${
+            hasAnySave
+              ? 'Load an existing Chronicle to continue your quest, or choose an empty slot to begin a brand-new journey from Rivendell.'
+              : 'Choose a Chronicle below to begin your quest from Rivendell and halt the return of Sauron.'
+          }
+        </p>
+        <div class="title-top-actions">
+          ${
+            continueSlot
+              ? `<button id="title-quick-continue" class="primary-cta" style="padding:10px 22px;">▶ CONTINUE (CHRONICLE ${roman[continueSlot.slotId]})</button>`
+              : ''
+          }
+          ${
+            firstEmptySlot
+              ? `<button id="title-quick-new" class="ghost-btn">✦ START NEW GAME (CHRONICLE ${roman[firstEmptySlot.slotId]})</button>`
+              : ''
+          }
+          <button id="title-controls-btn" class="ghost-btn">? Controls</button>
+          <span class="input-mode-badge ${badgeCls}">${sc.badge}</span>
+        </div>
+      </div>
+
+      <div class="save-slots-grid">${cardsHtml}</div>
+
+      <div class="title-footer-note">
+        <span>💾 Progress saves automatically in your browser (3 independent Chronicles).</span>
+        <span>${sc.isController ? `Navigate with D-Pad / L-Stick · Confirm with ${sc.confirm}` : 'Keyboard + Mouse or PS5 DualSense / Xbox Controller supported'}</span>
+      </div>
+    `;
+
+    const quickContinue = this.titlePanel.querySelector('#title-quick-continue');
+    if (quickContinue && continueSlot) {
+      quickContinue.addEventListener('click', () => {
+        if (this.onLoadSlot) this.onLoadSlot(continueSlot.slotId);
+      });
+    }
+    const quickNew = this.titlePanel.querySelector('#title-quick-new');
+    if (quickNew && firstEmptySlot) {
+      quickNew.addEventListener('click', () => {
+        if (this.onNewSlot) this.onNewSlot(firstEmptySlot.slotId);
+      });
+    }
+    const ctrlBtn = this.titlePanel.querySelector('#title-controls-btn');
+    if (ctrlBtn) {
+      ctrlBtn.addEventListener('click', () => {
+        if (this.onOpenControls) this.onOpenControls();
+      });
+    }
+
+    this.titlePanel.querySelectorAll('[data-load-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = Number(btn.dataset.loadSlot);
+        if (this.onLoadSlot) this.onLoadSlot(slotId);
+      });
+    });
+
+    this.titlePanel.querySelectorAll('[data-new-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = Number(btn.dataset.newSlot);
+        if (this.onNewSlot) this.onNewSlot(slotId);
+      });
+    });
+
+    this.titlePanel.querySelectorAll('[data-delete-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = Number(btn.dataset.deleteSlot);
+        if (this.confirmDeleteSlot !== slotId) {
+          this.confirmDeleteSlot = slotId;
+          this.renderTitleScreen();
+          return;
+        }
+        deleteSlot(slotId);
+        this.confirmDeleteSlot = null;
+        sound.playTone({ freq: 260, endFreq: 160, duration: 0.14, gain: 0.08 });
+        this.showToast(`Chronicle ${roman[slotId] || slotId} cleared — ready for a fresh New Game!`);
+        this.renderTitleScreen();
+      });
+    });
+  }
+
   // ---------------- RIVENDELL COURTYARD HUB HUD ----------------
 
   showHubHUD(state) {
+    this.hideTitleScreen();
     this.hud.classList.add('hidden');
     this.modalOverlay.classList.add('hidden');
     this.hideCelebration();
@@ -268,6 +494,13 @@ export class GameUI {
   refreshHubHUD(state) {
     const mithrilEl = document.getElementById('hub-mithril');
     if (mithrilEl) mithrilEl.textContent = this.save.mithril;
+
+    const savesBtn = document.getElementById('btn-hub-saves');
+    if (savesBtn) {
+      const roman = { 1: 'I', 2: 'II', 3: 'III' };
+      const sNum = this.save.slotId || getActiveSlot();
+      savesBtn.textContent = `💾 Slot ${roman[sNum] || sNum}`;
+    }
 
     const hero = getCharacterById(this.save.selectedHeroId);
     const weapon = getWeaponById(this.save.selectedWeaponId);

@@ -1,4 +1,31 @@
-const SAVE_KEY = 'shadows_of_middle_earth_save_v3';
+const LEGACY_KEYS = [
+  'shadows_of_middle_earth_save_v3',
+  'shadows_of_middle_earth_save_v2',
+  'shadows_of_middle_earth_save_v1',
+];
+const ACTIVE_SLOT_KEY = 'shadows_of_middle_earth_active_slot';
+export const SAVE_SLOTS = [1, 2, 3];
+
+export function getSlotKey(slotId) {
+  const n = SAVE_SLOTS.includes(Number(slotId)) ? Number(slotId) : 1;
+  return `shadows_of_middle_earth_slot_${n}`;
+}
+
+export function getActiveSlot() {
+  try {
+    const raw = Number(localStorage.getItem(ACTIVE_SLOT_KEY));
+    if (SAVE_SLOTS.includes(raw)) return raw;
+  } catch {}
+  return 1;
+}
+
+export function setActiveSlot(slotId) {
+  const n = SAVE_SLOTS.includes(Number(slotId)) ? Number(slotId) : 1;
+  try {
+    localStorage.setItem(ACTIVE_SLOT_KEY, String(n));
+  } catch {}
+  return n;
+}
 
 export function createDefaultHeroMirrorRanks() {
   return {
@@ -12,8 +39,10 @@ export function createDefaultHeroMirrorRanks() {
   };
 }
 
-export function createDefaultSave() {
+export function createDefaultSave(slotId = 1) {
   return {
+    slotId: SAVE_SLOTS.includes(Number(slotId)) ? Number(slotId) : 1,
+    lastPlayed: Date.now(),
     selectedHeroId: 'aragorn',
     selectedWeaponId: 'sword',
     unlockedHeroes: ['aragorn', 'legolas', 'gimli'],
@@ -44,73 +73,162 @@ export function createDefaultSave() {
   };
 }
 
-export function loadSave() {
-  try {
-    const raw =
-      localStorage.getItem(SAVE_KEY) ||
-      localStorage.getItem('shadows_of_middle_earth_save_v2') ||
-      localStorage.getItem('shadows_of_middle_earth_save_v1');
-    if (!raw) return createDefaultSave();
-    const parsed = JSON.parse(raw);
-    const def = createDefaultSave();
-
-    const heroMirrorRanks = createDefaultHeroMirrorRanks();
-    if (parsed.heroMirrorRanks && typeof parsed.heroMirrorRanks === 'object') {
-      for (const hId of Object.keys(heroMirrorRanks)) {
-        if (parsed.heroMirrorRanks[hId] && typeof parsed.heroMirrorRanks[hId] === 'object') {
-          heroMirrorRanks[hId] = { ...parsed.heroMirrorRanks[hId] };
-        }
+function normalizeSave(parsed, slotId = 1) {
+  const def = createDefaultSave(slotId);
+  const heroMirrorRanks = createDefaultHeroMirrorRanks();
+  if (parsed.heroMirrorRanks && typeof parsed.heroMirrorRanks === 'object') {
+    for (const hId of Object.keys(heroMirrorRanks)) {
+      if (parsed.heroMirrorRanks[hId] && typeof parsed.heroMirrorRanks[hId] === 'object') {
+        heroMirrorRanks[hId] = { ...parsed.heroMirrorRanks[hId] };
       }
     }
+  }
 
-    const existingRuns = (parsed.stats && parsed.stats.runsAttempted) || 0;
-    const defaultOnboarding = existingRuns > 0
+  const existingRuns = (parsed.stats && parsed.stats.runsAttempted) || 0;
+  const defaultOnboarding =
+    existingRuns > 0
       ? { introSeen: false, pickedHero: true, pickedWeapon: true, completed: true }
       : { ...def.onboarding };
 
-    const merged = {
-      ...def,
-      ...parsed,
-      unlockedHeroes: Array.from(new Set([...def.unlockedHeroes, ...(parsed.unlockedHeroes || [])])),
-      unlockedWeapons: Array.from(new Set([...def.unlockedWeapons, ...(parsed.unlockedWeapons || [])])),
-      defeatedBosses: { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) },
-      heroMirrorRanks,
-      onboarding: { ...defaultOnboarding, ...(parsed.onboarding || {}) },
-      stats: { ...def.stats, ...(parsed.stats || {}) },
-    };
+  const merged = {
+    ...def,
+    ...parsed,
+    slotId: SAVE_SLOTS.includes(Number(slotId)) ? Number(slotId) : 1,
+    lastPlayed: parsed.lastPlayed || Date.now(),
+    unlockedHeroes: Array.from(new Set([...def.unlockedHeroes, ...(parsed.unlockedHeroes || [])])),
+    unlockedWeapons: Array.from(new Set([...def.unlockedWeapons, ...(parsed.unlockedWeapons || [])])),
+    defeatedBosses: { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) },
+    heroMirrorRanks,
+    onboarding: { ...defaultOnboarding, ...(parsed.onboarding || {}) },
+    stats: { ...def.stats, ...(parsed.stats || {}) },
+  };
 
-    // Ensure all boss-earned weapons/heroes are unlocked if bosses were beaten in an older save
-    if (merged.defeatedBosses.boromir) {
-      if (!merged.unlockedHeroes.includes('boromir')) merged.unlockedHeroes.push('boromir');
-      ['twin_daggers', 'shield_sword'].forEach((w) => {
-        if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
-      });
-    }
-    if (merged.defeatedBosses.nazgul) {
-      ['twin_daggers', 'greatbow', 'axe', 'shield_sword'].forEach((w) => {
-        if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
-      });
-    }
-    if (merged.defeatedBosses.saruman) {
-      ['scimitar', 'fire_shortbow', 'staff_sword', 'spear'].forEach((w) => {
-        if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
-      });
-    }
-    if (merged.defeatedBosses.sauron) {
-      ['greatsword', 'starlight', 'hammer'].forEach((w) => {
-        if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
-      });
-    }
+  // Ensure all boss-earned weapons/heroes are unlocked if bosses were beaten in an older save
+  if (merged.defeatedBosses.boromir) {
+    if (!merged.unlockedHeroes.includes('boromir')) merged.unlockedHeroes.push('boromir');
+    ['twin_daggers', 'shield_sword'].forEach((w) => {
+      if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
+    });
+  }
+  if (merged.defeatedBosses.nazgul) {
+    ['twin_daggers', 'greatbow', 'axe', 'shield_sword'].forEach((w) => {
+      if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
+    });
+  }
+  if (merged.defeatedBosses.saruman) {
+    if (!merged.unlockedHeroes.includes('gandalf')) merged.unlockedHeroes.push('gandalf');
+    ['scimitar', 'fire_shortbow', 'staff_sword', 'spear'].forEach((w) => {
+      if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
+    });
+  }
+  if (merged.defeatedBosses.sauron) {
+    ['gandalf', 'galadriel', 'boromir', 'isildur'].forEach((h) => {
+      if (!merged.unlockedHeroes.includes(h)) merged.unlockedHeroes.push(h);
+    });
+    ['greatsword', 'starlight', 'hammer'].forEach((w) => {
+      if (!merged.unlockedWeapons.includes(w)) merged.unlockedWeapons.push(w);
+    });
+  }
 
-    return merged;
+  return merged;
+}
+
+export function migrateLegacySaveIfNeeded() {
+  try {
+    const anySlotExists = SAVE_SLOTS.some((s) => Boolean(localStorage.getItem(getSlotKey(s))));
+    if (anySlotExists) return false;
+    for (const key of LEGACY_KEYS) {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const migrated = normalizeSave(parsed, 1);
+        localStorage.setItem(getSlotKey(1), JSON.stringify(migrated));
+        setActiveSlot(1);
+        return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
+export function listSaveSlots() {
+  migrateLegacySaveIfNeeded();
+  return SAVE_SLOTS.map((slotId) => {
+    try {
+      const raw = localStorage.getItem(getSlotKey(slotId));
+      if (!raw) {
+        return { slotId, empty: true, save: null, summary: null };
+      }
+      const data = normalizeSave(JSON.parse(raw), slotId);
+      const bossesDefeated = Object.values(data.defeatedBosses || {}).filter(Boolean).length;
+      return {
+        slotId,
+        empty: false,
+        save: data,
+        summary: {
+          heroId: data.selectedHeroId,
+          weaponId: data.selectedWeaponId,
+          mithril: data.mithril || 0,
+          heroesCount: data.unlockedHeroes.length,
+          weaponsCount: data.unlockedWeapons.length,
+          bossesDefeated,
+          runsAttempted: (data.stats && data.stats.runsAttempted) || 0,
+          runsCleared: (data.stats && data.stats.runsCleared) || 0,
+          lastPlayed: data.lastPlayed || 0,
+          oneRingUnlocked: Boolean(data.oneRingUnlocked),
+        },
+      };
+    } catch {
+      return { slotId, empty: true, save: null, summary: null };
+    }
+  });
+}
+
+export function loadSlot(slotId) {
+  migrateLegacySaveIfNeeded();
+  const n = setActiveSlot(slotId);
+  try {
+    const raw = localStorage.getItem(getSlotKey(n));
+    if (!raw) {
+      return createDefaultSave(n);
+    }
+    return normalizeSave(JSON.parse(raw), n);
   } catch {
-    return createDefaultSave();
+    return createDefaultSave(n);
   }
 }
 
-export function persistSave(save) {
+export function createNewSlot(slotId) {
+  const n = setActiveSlot(slotId);
+  const fresh = createDefaultSave(n);
+  persistSave(fresh);
+  return fresh;
+}
+
+export function deleteSlot(slotId) {
+  const n = SAVE_SLOTS.includes(Number(slotId)) ? Number(slotId) : 1;
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+    localStorage.removeItem(getSlotKey(n));
+    // Also clear legacy keys if deleting slot 1 so it doesn't immediately re-migrate!
+    if (n === 1) {
+      for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
+export function loadSave() {
+  migrateLegacySaveIfNeeded();
+  return loadSlot(getActiveSlot());
+}
+
+export function persistSave(save) {
+  if (!save) return;
+  try {
+    const slotId = SAVE_SLOTS.includes(Number(save.slotId)) ? Number(save.slotId) : getActiveSlot();
+    save.slotId = slotId;
+    save.lastPlayed = Date.now();
+    localStorage.setItem(getSlotKey(slotId), JSON.stringify(save));
+    setActiveSlot(slotId);
   } catch {}
 }
 

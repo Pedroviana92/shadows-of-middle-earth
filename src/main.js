@@ -1,4 +1,4 @@
-import { loadSave, persistSave } from './engine/save.js';
+import { loadSave, loadSlot, createNewSlot, persistSave } from './engine/save.js';
 import { VFXManager } from './engine/particles.js';
 import { GameRenderer } from './engine/renderer.js';
 import { CombatEngine } from './engine/combat.js';
@@ -9,9 +9,26 @@ import { sound } from './engine/audio.js';
 const canvas = document.getElementById('game-canvas');
 const renderer = new GameRenderer(canvas);
 const vfx = new VFXManager();
-const save = loadSave();
+let save = loadSave();
 
-let mode = 'hub'; // 'hub' | 'run'
+let mode = 'title'; // 'title' | 'hub' | 'run'
+
+function applyActiveSave(nextSave) {
+  save = nextSave;
+  combat.save = save;
+  ui.setSave(save);
+  if (window.__LOTR_GAME__) window.__LOTR_GAME__.save = save;
+}
+
+function showTitleScreen() {
+  if (mode === 'hub' || mode === 'run') {
+    persistSave(save);
+  }
+  mode = 'title';
+  combat.enterHub(save.selectedHeroId, save.selectedWeaponId);
+  combat.pauseForModal();
+  ui.showTitleScreen();
+}
 
 function getOnboardingState() {
   if (!save.onboarding || typeof save.onboarding !== 'object') {
@@ -126,6 +143,19 @@ const ui = new GameUI({
       combat.tryInteract();
     }
   },
+  onLoadSlot: (slotId) => {
+    applyActiveSave(loadSlot(slotId));
+    sound.playBoon();
+    enterRivendellHub();
+  },
+  onNewSlot: (slotId) => {
+    applyActiveSave(createNewSlot(slotId));
+    sound.playBoon();
+    enterRivendellHub();
+  },
+  onOpenTitleScreen: () => {
+    showTitleScreen();
+  },
 });
 
 const combat = new CombatEngine({
@@ -166,6 +196,10 @@ function handleCloseModalAction() {
     ui.closeModal();
     ui.renderOnboardingChecklist();
     combat.paused = false;
+    return;
+  }
+  if (mode === 'title') {
+    ui.closeModal();
     return;
   }
   if (mode === 'hub' || ui.activeSpecialModal === 'controls') {
@@ -266,14 +300,16 @@ function setupInputs() {
     }
   });
 
-  window.addEventListener('beforeunload', () => persistSave(save));
+  window.addEventListener('beforeunload', () => {
+    if (mode !== 'title') persistSave(save);
+  });
 }
 
-window.__LOTR_GAME__ = { combat, save, ui, input, enterRivendellHub, embarkFromHub };
+window.__LOTR_GAME__ = { combat, save, ui, input, showTitleScreen, enterRivendellHub, embarkFromHub };
 
 setupInputs();
 ui.setControlScheme(input.getScheme(), combat.state);
-enterRivendellHub();
+showTitleScreen();
 
 let lastTime = performance.now();
 function loop(now) {
@@ -282,7 +318,7 @@ function loop(now) {
   lastTime = now;
 
   try {
-    const modalOpen = !ui.modalOverlay.classList.contains('hidden');
+    const modalOpen = mode === 'title' || !ui.modalOverlay.classList.contains('hidden');
     input.poll(dt, {
       combat,
       ui,
@@ -294,11 +330,13 @@ function loop(now) {
     combat.setGamepadState(input.state);
 
     if (combat.state) {
-      combat.update(dt, renderer);
+      if (mode !== 'title') {
+        combat.update(dt, renderer);
+      }
       renderer.render(combat.state, dt);
       if (mode === 'run') {
         ui.updateHUD(combat.state);
-      } else {
+      } else if (mode === 'hub') {
         ui.updateHubHUD(combat.state);
       }
     }

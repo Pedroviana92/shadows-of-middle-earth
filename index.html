@@ -152,6 +152,7 @@
     <div class="hub-hud-top-right">
       <div class="currency-row">
         <span class="cur mithril" title="Mithril Shards">◆ Mithril: <b id="hub-mithril">0</b></span>
+        <button id="btn-hub-saves" class="icon-btn controls-help-btn" title="Switch Save Slot / New Game">💾 Slot I</button>
         <button id="btn-hub-story" class="icon-btn controls-help-btn" title="Story &amp; Quest Prologue">📖 Story</button>
         <button id="btn-hub-controls" class="icon-btn controls-help-btn" title="Controls &amp; Commands Guide">? Controls</button>
         <button id="hub-mute-btn" class="icon-btn" title="Toggle Sound">🔊</button>
@@ -179,6 +180,11 @@
       <span class="prompt-key" id="hub-interact-key">E</span>
       <span id="hub-interact-text">Interact</span>
     </button>
+  </div>
+
+  <!-- Title Screen: New Game / Load Game Save Slots -->
+  <div id="title-screen" class="overlay title-screen hidden">
+    <div id="title-panel" class="title-panel"></div>
   </div>
 
   <!-- Dynamic Modal (Rivendell Stations, Boons, Hobbits, Shire Shop, Pause, Run Summary) -->

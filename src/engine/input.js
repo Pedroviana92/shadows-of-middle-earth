@@ -484,8 +484,17 @@ export class InputManager {
   // ---------------- 2D SPATIAL MODAL FOCUS NAVIGATION ----------------
 
   getFocusableButtons(ui) {
-    if (!ui || !ui.modalBox || typeof ui.modalBox.querySelectorAll !== 'function') return [];
-    const list = Array.from(ui.modalBox.querySelectorAll('button:not([disabled])'));
+    if (!ui) return [];
+    const modalVisible =
+      ui.modalOverlay && ui.modalOverlay.classList && !ui.modalOverlay.classList.contains('hidden');
+    const container =
+      modalVisible
+        ? ui.modalBox
+        : ui.titleScreen && ui.titleScreen.classList && !ui.titleScreen.classList.contains('hidden')
+        ? ui.titlePanel || ui.titleScreen
+        : ui.modalBox;
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    const list = Array.from(container.querySelectorAll('button:not([disabled])'));
     return list.filter((el) => {
       if (el.classList && el.classList.contains('hidden')) return false;
       if (typeof el.getBoundingClientRect === 'function') {
