@@ -69,6 +69,7 @@ export function createDefaultSave(slotId = 1) {
       pickedHero: false,
       pickedWeapon: false,
       completed: false,
+      mirrorGuided: false,
     },
     stats: {
       runsAttempted: 0,
@@ -93,7 +94,7 @@ function normalizeSave(parsed, slotId = 1) {
   const existingRuns = (parsed.stats && parsed.stats.runsAttempted) || 0;
   const defaultOnboarding =
     existingRuns > 0
-      ? { introSeen: false, pickedHero: true, pickedWeapon: true, completed: true }
+      ? { introSeen: false, pickedHero: true, pickedWeapon: true, completed: true, mirrorGuided: existingRuns > 1 }
       : { ...def.onboarding };
 
   const defeatedBosses = { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) };

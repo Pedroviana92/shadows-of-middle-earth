@@ -97,7 +97,11 @@ export class GameUI {
         pickedHero: hasRuns,
         pickedWeapon: hasRuns,
         completed: hasRuns,
+        mirrorGuided: hasRuns && this.save.stats.runsAttempted > 1,
       };
+    }
+    if (this.save.onboarding.mirrorGuided === undefined) {
+      this.save.onboarding.mirrorGuided = Boolean(this.save.stats && this.save.stats.runsAttempted > 1);
     }
     return this.save.onboarding;
   }
@@ -537,7 +541,30 @@ export class GameUI {
   renderOnboardingChecklist() {
     if (!this.onboardingCard) return;
     const ob = this.ensureOnboarding();
+    const runsAttempted = (this.save.stats && this.save.stats.runsAttempted) || 0;
+
+    // Post-First-Run Guidance: direct the player straight to the Mirror of Galadriel (Southwest)!
     if (ob.completed) {
+      if (runsAttempted >= 1 && !ob.mirrorGuided) {
+        this.onboardingCard.classList.remove('hidden');
+        this.onboardingCard.innerHTML = `
+          <div class="onboard-title" style="color:#7dd3fc;">✦ SHRINE OF PERMANENT SKILLS UNLOCKED</div>
+          <div class="onboard-sub">Well fought! Spend your <b>◆ ${this.save.mithril} Mithril</b> at the <b>Mirror of Galadriel (Southwest)</b> to permanently strengthen your Hero for future runs:</div>
+          <div class="onboard-steps">
+            <button class="onboard-step active" data-onboard-station="mirror" style="border-color:#7dd3fc;background:rgba(56,189,248,0.16);">
+              <span>✦ <b>Visit the Mirror of Galadriel</b> (Southwest Courtyard)</span>
+              <span class="onboard-step-tag" style="color:#7dd3fc;">UPGRADE ➔</span>
+            </button>
+          </div>
+        `;
+        this.onboardingCard.querySelectorAll('[data-onboard-station]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const stId = btn.dataset.onboardStation;
+            if (this.onOpenHubStationFromBtn) this.onOpenHubStationFromBtn(stId);
+          });
+        });
+        return;
+      }
       this.onboardingCard.classList.add('hidden');
       return;
     }
@@ -990,6 +1017,12 @@ export class GameUI {
   }
 
   renderMirrorStationModal() {
+    const ob = this.ensureOnboarding();
+    if (!ob.mirrorGuided && this.save.stats && this.save.stats.runsAttempted >= 1) {
+      ob.mirrorGuided = true;
+      persistSave(this.save);
+      this.renderOnboardingChecklist();
+    }
     const activeHero = getCharacterById(this.save.selectedHeroId);
     const heroUnlocked = this.save.unlockedHeroes.includes(activeHero.id);
     const skills = getHeroMirrorSkills(activeHero.id);
@@ -1698,6 +1731,13 @@ export class GameUI {
           </div>`
         : '';
 
+    const mirrorTipHtml =
+      !this.ensureOnboarding().mirrorGuided
+        ? `<div class="kit-item" style="border-color:#7dd3fc;background:rgba(56,189,248,0.14);margin-bottom:14px;">
+            <b>✦ SHRINE OF SKILLS IN RIVENDELL:</b> Return to Rivendell and visit the <b>Mirror of Galadriel (Southwest)</b> to spend your <b>◆ ${this.save.mithril} Mithril</b> on permanent Hero upgrades!
+          </div>`
+        : '';
+
     this.modalBox.innerHTML = `
       <div class="modal-header">
         ${buildEmblemSVG(victory ? '#fde047' : '#ef4444', victory ? '♛' : '☠')}
@@ -1708,6 +1748,7 @@ export class GameUI {
         </div>
       </div>
       ${unlockHtml}
+      ${mirrorTipHtml}
       <div class="stat-chips" style="margin-bottom:16px;">
         <div class="stat-chip"><span>Hero &amp; Arm</span><b>${state.player.character.name} (${state.player.weapon.shortName})</b></div>
         <div class="stat-chip"><span>Foes Slain</span><b>${state.kills}</b></div>

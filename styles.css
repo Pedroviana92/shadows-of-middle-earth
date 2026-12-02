@@ -574,6 +574,9 @@ html, body {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 12px;
+  max-height: 390px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .mirror-card {

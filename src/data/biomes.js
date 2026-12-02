@@ -903,15 +903,17 @@ export const BIOMES = [
     waves: [
       {
         wave1: ['orc', 'barrow_wight', 'goblin_archer', 'goblin_archer', 'warg', 'corrupted_man', 'moria_drummer'],
-        wave2: ['barrow_wight', 'corrupted_man', 'goblin_archer', 'warg', 'orc'],
+        wave2: ['barrow_wight', 'corrupted_man', 'goblin_archer', 'warg', 'orc', 'barrow_wight'],
       },
       {
-        wave1: ['corrupted_man', 'warg', 'goblin_archer', 'barrow_wight', 'barrow_wight', 'orc', 'moria_drummer'],
-        wave2: ['corrupted_man', 'barrow_wight', 'warg', 'goblin_archer', 'moria_drummer'],
+        wave1: ['corrupted_man', 'warg', 'goblin_archer', 'barrow_wight', 'barrow_wight', 'orc', 'moria_drummer', 'goblin_archer'],
+        wave2: ['corrupted_man', 'barrow_wight', 'warg', 'goblin_archer', 'moria_drummer', 'barrow_wight'],
+        wave3: ['barrow_wight', 'warg', 'warg', 'goblin_archer', 'moria_drummer'],
       },
       {
-        wave1: ['moria_drummer', 'barrow_wight', 'barrow_wight', 'corrupted_man', 'warg', 'goblin_archer', 'uruk_hai'],
-        wave2: ['barrow_wight', 'moria_drummer', 'warg', 'warg', 'goblin_archer', 'corrupted_man'],
+        wave1: ['moria_drummer', 'barrow_wight', 'barrow_wight', 'corrupted_man', 'warg', 'goblin_archer', 'uruk_hai', 'goblin_archer'],
+        wave2: ['barrow_wight', 'moria_drummer', 'warg', 'warg', 'goblin_archer', 'corrupted_man', 'barrow_wight'],
+        wave3: ['uruk_hai', 'barrow_wight', 'barrow_wight', 'moria_drummer', 'goblin_archer', 'warg'],
       },
     ],
   },
@@ -939,16 +941,19 @@ export const BIOMES = [
     },
     waves: [
       {
-        wave1: ['uruk_hai', 'uruk_pikeman', 'uruk_crossbow', 'crebain_swarm', 'crebain_swarm', 'fire_runner', 'orc'],
-        wave2: ['dunland_pyromancer', 'uruk_hai', 'uruk_crossbow', 'fire_runner', 'uruk_pikeman'],
+        wave1: ['uruk_hai', 'uruk_pikeman', 'uruk_crossbow', 'dunland_pyromancer', 'crebain_swarm', 'crebain_swarm', 'fire_runner', 'uruk_crossbow'],
+        wave2: ['dunland_pyromancer', 'uruk_hai', 'uruk_crossbow', 'fire_runner', 'uruk_pikeman', 'crebain_swarm'],
+        wave3: ['uruk_hai', 'dunland_pyromancer', 'uruk_crossbow', 'uruk_crossbow', 'fire_runner', 'uruk_pikeman'],
       },
       {
-        wave1: ['uruk_hai', 'uruk_hai', 'dunland_pyromancer', 'uruk_crossbow', 'uruk_pikeman', 'fire_runner', 'crebain_swarm'],
-        wave2: ['dunland_pyromancer', 'uruk_pikeman', 'uruk_crossbow', 'crebain_swarm', 'fire_runner', 'uruk_hai'],
+        wave1: ['uruk_hai', 'uruk_hai', 'dunland_pyromancer', 'uruk_crossbow', 'uruk_crossbow', 'uruk_pikeman', 'fire_runner', 'crebain_swarm', 'dunland_pyromancer'],
+        wave2: ['dunland_pyromancer', 'uruk_pikeman', 'uruk_crossbow', 'crebain_swarm', 'fire_runner', 'uruk_hai', 'dunland_pyromancer'],
+        wave3: ['uruk_hai', 'uruk_pikeman', 'dunland_pyromancer', 'uruk_crossbow', 'uruk_crossbow', 'fire_runner', 'crebain_swarm'],
       },
       {
-        wave1: ['uruk_hai', 'dunland_pyromancer', 'dunland_pyromancer', 'uruk_pikeman', 'uruk_crossbow', 'fire_runner', 'crebain_swarm', 'uruk_hai'],
-        wave2: ['uruk_hai', 'uruk_pikeman', 'uruk_crossbow', 'uruk_crossbow', 'fire_runner', 'crebain_swarm'],
+        wave1: ['uruk_hai', 'dunland_pyromancer', 'dunland_pyromancer', 'uruk_pikeman', 'uruk_crossbow', 'uruk_crossbow', 'fire_runner', 'crebain_swarm', 'uruk_hai'],
+        wave2: ['uruk_hai', 'dunland_pyromancer', 'uruk_pikeman', 'uruk_crossbow', 'uruk_crossbow', 'fire_runner', 'crebain_swarm'],
+        wave3: ['dunland_pyromancer', 'dunland_pyromancer', 'uruk_hai', 'uruk_hai', 'uruk_crossbow', 'fire_runner', 'uruk_pikeman'],
       },
     ],
   },
@@ -976,16 +981,20 @@ export const BIOMES = [
     },
     waves: [
       {
-        wave1: ['black_uruk', 'haradrim_lancer', 'haradrim_sorcerer', 'morgul_stalker', 'fire_runner', 'uruk_crossbow', 'black_uruk', 'crebain_swarm'],
-        wave2: ['olog_hai', 'morgul_stalker', 'haradrim_sorcerer', 'haradrim_lancer', 'fire_runner', 'black_uruk'],
+        wave1: ['black_uruk', 'haradrim_lancer', 'haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'fire_runner', 'uruk_crossbow', 'black_uruk', 'dunland_pyromancer'],
+        wave2: ['olog_hai', 'morgul_stalker', 'haradrim_sorcerer', 'haradrim_sorcerer', 'haradrim_lancer', 'fire_runner', 'black_uruk'],
+        wave3: ['haradrim_sorcerer', 'morgul_stalker', 'morgul_stalker', 'haradrim_lancer', 'haradrim_lancer', 'dunland_pyromancer', 'black_uruk'],
       },
       {
-        wave1: ['olog_hai', 'black_uruk', 'haradrim_sorcerer', 'haradrim_lancer', 'morgul_stalker', 'dunland_pyromancer', 'fire_runner', 'black_uruk'],
-        wave2: ['olog_hai', 'haradrim_sorcerer', 'morgul_stalker', 'morgul_stalker', 'haradrim_lancer', 'black_uruk'],
+        wave1: ['olog_hai', 'black_uruk', 'haradrim_sorcerer', 'haradrim_sorcerer', 'haradrim_lancer', 'morgul_stalker', 'dunland_pyromancer', 'fire_runner', 'black_uruk', 'morgul_stalker'],
+        wave2: ['olog_hai', 'haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'morgul_stalker', 'haradrim_lancer', 'black_uruk', 'dunland_pyromancer'],
+        wave3: ['haradrim_sorcerer', 'haradrim_sorcerer', 'dunland_pyromancer', 'morgul_stalker', 'haradrim_lancer', 'fire_runner', 'black_uruk', 'olog_hai'],
       },
       {
-        wave1: ['olog_hai', 'black_uruk', 'black_uruk', 'haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'haradrim_lancer', 'fire_runner'],
-        wave2: ['olog_hai', 'morgul_stalker', 'haradrim_lancer', 'haradrim_sorcerer', 'black_uruk', 'dunland_pyromancer', 'fire_runner'],
+        wave1: ['olog_hai', 'black_uruk', 'black_uruk', 'haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'morgul_stalker', 'haradrim_lancer', 'dunland_pyromancer', 'fire_runner'],
+        wave2: ['olog_hai', 'morgul_stalker', 'haradrim_lancer', 'haradrim_sorcerer', 'haradrim_sorcerer', 'black_uruk', 'dunland_pyromancer', 'fire_runner'],
+        wave3: ['haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'morgul_stalker', 'haradrim_lancer', 'haradrim_lancer', 'dunland_pyromancer', 'black_uruk'],
+        wave4: ['olog_hai', 'olog_hai', 'haradrim_sorcerer', 'haradrim_sorcerer', 'morgul_stalker', 'dunland_pyromancer', 'black_uruk', 'haradrim_lancer'],
       },
     ],
   },

@@ -1681,21 +1681,22 @@ export class GameRenderer {
     ctx.lineWidth = 2.6;
     ctx.stroke();
 
+    const swing = ally.attackAnim > 0 ? Math.sin((ally.attackAnim / 0.26) * Math.PI) * 10 : 0;
     if (ally.id === 'frodo') {
       // Glowing blue Elven blade Sting!
-      ctx.strokeStyle = '#7dd3fc';
-      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = ally.attackAnim > 0 ? '#bae6fd' : '#7dd3fc';
+      ctx.lineWidth = ally.attackAnim > 0 ? 4.2 : 2.8;
       ctx.beginPath();
       ctx.moveTo(14, -12);
-      ctx.lineTo(25, -20);
+      ctx.lineTo(25 + swing, -20 - swing * 0.4);
       ctx.stroke();
     } else {
       // Sam's trusty cast-iron pan!
       ctx.fillStyle = '#334155';
-      ctx.strokeStyle = '#09090d';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = ally.attackAnim > 0 ? '#fde047' : '#09090d';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.arc(20, -16, 6, 0, Math.PI * 2);
+      ctx.arc(20 + swing, -16 - swing * 0.3, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -2264,6 +2265,8 @@ export class GameRenderer {
           ? '⬇ STEP 1: PICK HERO'
           : st.id === 'weapons'
           ? '⬇ STEP 2: PICK WEAPON'
+          : st.id === 'mirror'
+          ? '⬇ UPGRADE SKILLS HERE!'
           : '⬇ STEP 3: EMBARK!';
       ctx.fillStyle = '#fde047';
       ctx.font = '900 12.5px "Segoe UI", sans-serif';

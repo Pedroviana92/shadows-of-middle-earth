@@ -592,7 +592,11 @@ export class CombatEngine {
     s.nazgulShiftTimer = 9.0;
     s.nazgulRespawnTimer = 0;
     s.pendingWave2 = null;
+    s.pendingWaves = [];
+    s.waveNumber = 1;
+    s.totalWaves = 1;
     s.wave2Triggered = false;
+    s.allyWarnCooldown = 0;
     s.hazardTickTimer = 0;
     s.hitStop = 0;
     s.shake = 0;
@@ -735,7 +739,7 @@ export class CombatEngine {
       p.hp = Math.min(p.maxHp, p.hp + heal);
       this.vfx.spawnText(prop.x, prop.y - 28, `Hidden Lembas! +${heal} HP`, '#86efac', 16, true);
     } else if (prop.loot === 'mithril_cache') {
-      const mAmt = 10 + s.actIndex * 3;
+      const mAmt = 4 + s.actIndex * 2;
       const gAmt = 24 + s.actIndex * 6;
       s.mithrilEarned += mAmt;
       s.gold += gAmt;
@@ -750,7 +754,7 @@ export class CombatEngine {
       this.vfx.spawnText(prop.x, prop.y - 28, `Dwarven Coin Hoard! +${gAmt}g`, '#facc15', 16, true);
     } else if (prop.loot === 'ambush_relic') {
       // Risky Dungeon Trap/Ambush with rich reward!
-      const mAmt = 16 + s.actIndex * 4;
+      const mAmt = 7 + s.actIndex * 3;
       s.mithrilEarned += mAmt;
       s.gold += 35;
       this.vfx.spawnText(prop.x, prop.y - 32, `CURSED RELIC! +${mAmt} ◆ (AMBUSH!)`, '#f87171', 16, true);
@@ -915,7 +919,13 @@ export class CombatEngine {
         s.enemies.push(enemy);
       });
 
-      s.pendingWave2 = waveDef.wave2.slice(0, 3);
+      s.pendingWaves = waveDef.wave2 ? [waveDef.wave2.slice(0, 3 + s.actIndex)] : [];
+      if (waveDef.wave3 && s.actIndex >= 2) {
+        s.pendingWaves.push(waveDef.wave3.slice(0, 3 + s.actIndex));
+      }
+      s.pendingWave2 = s.pendingWaves[0] || null;
+      s.waveNumber = 1;
+      s.totalWaves = 1 + s.pendingWaves.length;
       s.wave2Triggered = false;
       sound.playBossScreech();
       this.callbacks.onBossIntro({
@@ -927,8 +937,9 @@ export class CombatEngine {
       return;
     }
 
-    // Populate EVERY distinct open cavern chamber across the huge dungeon (Children of Morta pacing!)
-    const fullWave1 = [...waveDef.wave1, waveDef.wave1[0], waveDef.wave1[1]];
+    // Populate EVERY distinct open cavern chamber across the huge dungeon (escalating from Act I -> Act IV!)
+    const extraSpawns = s.actIndex >= 3 ? waveDef.wave1.slice(0, 4) : s.actIndex >= 2 ? waveDef.wave1.slice(0, 3) : waveDef.wave1.slice(0, 2);
+    const fullWave1 = [...waveDef.wave1, ...extraSpawns];
     fullWave1.forEach((typeId, idx) => {
       const z = zones[idx % zones.length];
       const ang = Math.random() * Math.PI * 2;
@@ -941,36 +952,57 @@ export class CombatEngine {
       this.vfx.spawnShockwave(pos.x, pos.y, 48, s.biome.palette.brazierColor, 0.35);
     });
 
-    s.pendingWave2 = [...waveDef.wave2];
+    s.pendingWaves = [];
+    if (waveDef.wave2 && waveDef.wave2.length > 0) s.pendingWaves.push([...waveDef.wave2]);
+    if (waveDef.wave3 && waveDef.wave3.length > 0) s.pendingWaves.push([...waveDef.wave3]);
+    if (waveDef.wave4 && waveDef.wave4.length > 0) s.pendingWaves.push([...waveDef.wave4]);
+    s.pendingWave2 = s.pendingWaves[0] || null;
+    s.waveNumber = 1;
+    s.totalWaves = 1 + s.pendingWaves.length;
     s.wave2Triggered = false;
   }
 
   triggerWave2Reinforcements() {
     const s = this.state;
-    if (s.wave2Triggered || !s.pendingWave2 || s.pendingWave2.length === 0) return;
-    s.wave2Triggered = true;
+    const nextWave =
+      s.pendingWaves && s.pendingWaves.length > 0
+        ? s.pendingWaves.shift()
+        : !s.wave2Triggered && s.pendingWave2 && s.pendingWave2.length > 0
+        ? s.pendingWave2
+        : null;
+    if (!nextWave || nextWave.length === 0) return;
+
+    s.waveNumber = (s.waveNumber || 1) + 1;
+    s.pendingWave2 = s.pendingWaves && s.pendingWaves.length > 0 ? s.pendingWaves[0] : null;
+    s.wave2Triggered = !s.pendingWave2;
+
     const hpScale = 1 + s.actIndex * 0.16 + s.combatWinsInAct * 0.11;
     sound.playBossScreech();
-    this.callbacks.onToast('Enemy Reinforcements incoming!');
+    const waveMsg =
+      s.actIndex >= 3
+        ? `🔥 WAVE ${s.waveNumber} / ${s.totalWaves} — Mordor's Shadow Host Surges!`
+        : s.actIndex >= 2
+        ? `⚔ WAVE ${s.waveNumber} / ${s.totalWaves} — Reinforcements of Isengard!`
+        : `⚔ WAVE ${s.waveNumber} / ${s.totalWaves} — Enemy Reinforcements incoming!`;
+    this.callbacks.onToast(waveMsg);
 
-    s.pendingWave2.forEach((typeId, idx) => {
-      const ang = (idx / s.pendingWave2.length) * Math.PI * 2 + Math.random() * 0.6;
+    nextWave.forEach((typeId, idx) => {
+      const ang = (idx / nextWave.length) * Math.PI * 2 + Math.random() * 0.6;
       const pos = this.findSafeSpawn(
-        s.player.x + Math.cos(ang) * (270 + Math.random() * 120),
-        s.player.y + Math.sin(ang) * (210 + Math.random() * 90),
+        s.player.x + Math.cos(ang) * (270 + Math.random() * 140),
+        s.player.y + Math.sin(ang) * (210 + Math.random() * 110),
         28
       );
       s.portals.push({
         x: pos.x,
         y: pos.y,
-        timer: 0.85 + idx * 0.1,
-        duration: 0.85 + idx * 0.1,
+        timer: 0.8 + idx * 0.09,
+        duration: 0.8 + idx * 0.09,
         color: s.biome.palette.brazierColor,
         enemyType: typeId,
         hpScale,
       });
     });
-    s.pendingWave2 = null;
   }
 
   createEnemy(typeId, x, y, hpScale = 1) {
@@ -1049,8 +1081,9 @@ export class CombatEngine {
     const boss = this.createBossEntity(bossId, 0, -210, { isRealNazgul: bossId === 'nazgul', roleIndex: 0 });
     s.enemies.push(boss);
 
-    // Boss 1 (Corrupted Boromir at Amon Hen): spawn Frodo & Sam to protect!
+    // Boss 1 (Corrupted Boromir at Amon Hen): spawn Frodo & Sam + immediate Orc/Uruk hunters!
     if (bossId === 'boromir') {
+      boss.summonCooldown = 9.5;
       s.protectedAllies = [
         {
           id: 'frodo',
@@ -1060,11 +1093,15 @@ export class CombatEngine {
           vx: 0,
           vy: 0,
           radius: 17,
-          hp: 260,
-          maxHp: 260,
-          speed: 170,
+          hp: 215,
+          maxHp: 215,
+          speed: 162,
           invulnTimer: 0,
           hitFlash: 0,
+          attackCd: 0.6,
+          attackAnim: 0,
+          attackAngle: 0,
+          attackDamage: 7,
           color: '#355c35',
           hair: '#4a2e18',
           dead: false,
@@ -1077,17 +1114,34 @@ export class CombatEngine {
           vx: 0,
           vy: 0,
           radius: 17,
-          hp: 290,
-          maxHp: 290,
-          speed: 165,
+          hp: 240,
+          maxHp: 240,
+          speed: 158,
           invulnTimer: 0,
           hitFlash: 0,
+          attackCd: 0.6,
+          attackAnim: 0,
+          attackAngle: 0,
+          attackDamage: 6,
           color: '#5c4b2c',
           hair: '#784824',
           dead: false,
         },
       ];
-      this.callbacks.onToast('PROTECT FRODO & SAM! Strike Boromir to draw his fury away from the Hobbits!');
+      // Spawn initial raiding Orcs & Uruk-hai immediately hunting Frodo & Sam!
+      const starters = [
+        { type: 'orc', x: -340, y: -40 },
+        { type: 'orc', x: 340, y: -40 },
+        { type: 'uruk_hai', x: 0, y: -90 },
+      ];
+      for (const st of starters) {
+        const pos = this.findSafeSpawn(st.x, st.y, 26);
+        const hunter = this.createEnemy(st.type, pos.x, pos.y, 0.85);
+        hunter.alerted = true;
+        hunter.huntHobbits = true;
+        s.enemies.push(hunter);
+      }
+      this.callbacks.onToast('PROTECT FRODO & SAM! Orcs & Boromir are hunting the Hobbits — peel them off!');
     }
 
     if (bossId === 'nazgul') {
@@ -2494,10 +2548,14 @@ export class CombatEngine {
 
     // Wake up patrolling/unguarded enemy on hit!
     e.alerted = true;
-    // Striking Corrupted Boromir draws his aggro onto you (saving Frodo & Sam!)
-    if (e.isBoss && e.bossId === 'boromir') {
-      e.tauntTimer = 3.5;
-      e.targetAllyId = null;
+    // Striking Corrupted Boromir or Hobbit-hunting minions draws their aggro onto you (saving Frodo & Sam!)
+    if (opts.source !== 'ally') {
+      if (e.isBoss && e.bossId === 'boromir') {
+        e.tauntTimer = 3.5;
+        e.targetAllyId = null;
+      } else if (!e.isBoss && s.protectedAllies && s.protectedAllies.length > 0) {
+        e.playerTauntTimer = 2.6;
+      }
     }
 
     let dmg = rawDamage;
@@ -2952,12 +3010,12 @@ export class CombatEngine {
       color: '#facc15',
       radius: 6,
     });
-    if (Math.random() < 0.24) {
+    if (Math.random() < 0.1) {
       s.pickups.push({
         x: e.x + 14,
         y: e.y - 6,
         type: 'mithril',
-        amount: 3 + s.actIndex * 2,
+        amount: 1 + Math.floor(s.actIndex / 2),
         color: '#7dd3fc',
         radius: 7,
       });
@@ -2974,8 +3032,12 @@ export class CombatEngine {
       this.updateBossImmunity(0);
       return;
     }
-    // Trigger Wave 2 reinforcements once Wave 1 is thinned down!
-    if (!s.isBossRoom && !s.wave2Triggered && s.pendingWave2 && s.pendingWave2.length > 0 && aliveCount <= 2) {
+    // Trigger escalating wave reinforcements (2 waves in Act I -> 3 waves in Isengard -> 3-4 waves in Mordor!)
+    const waveTriggerAt = s.actIndex >= 3 ? 4 : s.actIndex >= 2 ? 3 : 2;
+    const hasMoreWaves =
+      !s.wave2Triggered &&
+      ((s.pendingWaves && s.pendingWaves.length > 0) || (s.pendingWave2 && s.pendingWave2.length > 0));
+    if (!s.isBossRoom && hasMoreWaves && aliveCount <= waveTriggerAt) {
       this.triggerWave2Reinforcements();
       return;
     }
@@ -3210,10 +3272,10 @@ export class CombatEngine {
           this.vfx.spawnBurst(tr.x, tr.y, '#86efac', 18, 160, 4);
           this.vfx.spawnText(tr.x, tr.y - 24, `+${heal} HP (Lembas!)`, '#86efac', 17, true);
         } else if (tr.type === 'mithril_chest') {
-          s.mithrilEarned += 12;
+          s.mithrilEarned += 5;
           s.gold += 35;
           this.vfx.spawnBurst(tr.x, tr.y, '#7dd3fc', 20, 180, 4.5);
-          this.vfx.spawnText(tr.x, tr.y - 24, '+12 Mithril & +35g!', '#7dd3fc', 17, true);
+          this.vfx.spawnText(tr.x, tr.y - 24, '+5 Mithril & +35g!', '#7dd3fc', 17, true);
         } else if (tr.type === 'miruvor_shrine') {
           p.shield += 32;
           p.furyTimer = Math.max(p.furyTimer, 6.0);
@@ -3228,15 +3290,20 @@ export class CombatEngine {
     const s = this.state;
     if (!s.protectedAllies || s.protectedAllies.length === 0) return;
     const p = s.player;
+    s.allyWarnCooldown = Math.max(0, (s.allyWarnCooldown || 0) - dt);
 
     for (const ally of s.protectedAllies) {
       if (ally.dead) continue;
       ally.invulnTimer = Math.max(0, ally.invulnTimer - dt);
       ally.hitFlash = Math.max(0, ally.hitFlash - dt);
+      ally.attackCd = Math.max(0, (ally.attackCd || 0) - dt);
+      ally.attackAnim = Math.max(0, (ally.attackAnim || 0) - dt);
 
-      // Flee away from nearest enemy (especially Corrupted Boromir!) while staying loosely near player
+      // Find nearest threatening enemy (and nearest close attacker for plucky low-power Hobbit counterattack!)
       let nearestThreat = null;
       let nearestD = 9999;
+      let meleeTarget = null;
+      let meleeD = 9999;
       for (const e of s.enemies) {
         if (e.dead) continue;
         const d = dist(ally.x, ally.y, e.x, e.y);
@@ -3244,18 +3311,45 @@ export class CombatEngine {
           nearestD = d;
           nearestThreat = e;
         }
+        // Prefer defending against normal Orcs/Uruk-hai closing in (or Boromir if right on top of them)
+        const effD = e.isBoss ? d + 18 : d;
+        if (d <= 76 + e.radius && effD < meleeD) {
+          meleeD = effD;
+          meleeTarget = e;
+        }
+      }
+
+      // Frodo (Sting) & Sam (Cast-Iron Pan) fight back with brave, low-power Hobbit strikes!
+      if (meleeTarget && ally.attackCd <= 0) {
+        ally.attackCd = ally.id === 'frodo' ? 1.15 : 1.3;
+        ally.attackAnim = 0.26;
+        ally.attackAngle = angleBetween(ally.x, ally.y, meleeTarget.x, meleeTarget.y);
+        const lowDmg = ally.attackDamage || (ally.id === 'frodo' ? 7 : 6);
+        const col = ally.id === 'frodo' ? '#7dd3fc' : '#fde047';
+        if (ally.id === 'frodo') {
+          sound.playSlash(false);
+          this.vfx.spawnSlash(ally.x, ally.y, ally.attackAngle, 56, 1.3, '#7dd3fc', 0.16, 6);
+        } else {
+          sound.playTone({ freq: 440, endFreq: 310, type: 'triangle', duration: 0.12, gain: 0.08 });
+          this.vfx.spawnSlash(ally.x, ally.y, ally.attackAngle, 52, 1.4, '#fde047', 0.16, 6);
+        }
+        this.damageEnemy(meleeTarget, lowDmg, { source: 'ally', color: col, knockback: ally.id === 'sam' ? 75 : 55 });
+        if (Math.random() < 0.35) {
+          const line = ally.id === 'frodo' ? 'Back, foul Orc!' : 'Leave Mr. Frodo alone!';
+          this.vfx.spawnText(ally.x, ally.y - 52, line, col, 11.5, false);
+        }
       }
 
       let tx = 0;
       let ty = 0;
-      if (nearestThreat && nearestD < 340) {
+      if (nearestThreat && nearestD < 320) {
         const fleeAng = angleBetween(nearestThreat.x, nearestThreat.y, ally.x, ally.y);
         tx += Math.cos(fleeAng) * ally.speed;
         ty += Math.sin(fleeAng) * ally.speed;
       } else {
         // Drift gently toward player if safe
         const dp = dist(ally.x, ally.y, p.x, p.y);
-        if (dp > 165) {
+        if (dp > 175) {
           const toP = angleBetween(ally.x, ally.y, p.x, p.y);
           tx += Math.cos(toP) * ally.speed * 0.65;
           ty += Math.sin(toP) * ally.speed * 0.65;
@@ -3286,11 +3380,16 @@ export class CombatEngine {
     const s = this.state;
     const dmg = Math.max(1, Math.round(rawDamage));
     ally.hp = Math.max(0, ally.hp - dmg);
-    ally.invulnTimer = 0.78;
-    ally.hitFlash = 0.2;
+    ally.invulnTimer = 0.72;
+    ally.hitFlash = 0.22;
     sound.playPlayerHurt();
     this.vfx.spawnText(ally.x, ally.y - 30, `-${dmg} (${ally.name}!)`, '#fb7185', 16, true);
     this.vfx.spawnBurst(ally.x, ally.y, '#ef4444', 10, 140, 3.5, 0.35);
+
+    if ((s.allyWarnCooldown || 0) <= 0 && ally.hp > 0) {
+      s.allyWarnCooldown = 3.8;
+      this.callbacks.onToast(`⚠ ${ally.name} is under attack (${Math.ceil(ally.hp)}/${ally.maxHp} HP) — protect the Hobbits!`);
+    }
 
     if (ally.hp <= 0) {
       ally.dead = true;
@@ -3643,13 +3742,23 @@ export class CombatEngine {
       }
     }
 
-    // In Boromir's Amon Hen boss fight, summoned Uruk-hai may also hunt Frodo or Sam if close!
+    // In Boromir's Amon Hen boss fight, simple Orcs & Uruk-hai relentlessly chase & try to kill Frodo & Sam
+    // unless the player hits/taunts them off the Hobbits!
+    e.playerTauntTimer = Math.max(0, (e.playerTauntTimer || 0) - dt);
     let target = p;
-    if (s.protectedAllies && s.protectedAllies.length > 0) {
-      for (const ally of s.protectedAllies) {
-        if (!ally.dead && dist(e.x, e.y, ally.x, ally.y) < dist(e.x, e.y, target.x, target.y) * 0.85) {
-          target = ally;
+    if (s.protectedAllies && s.protectedAllies.length > 0 && e.playerTauntTimer <= 0) {
+      const aliveAllies = s.protectedAllies.filter((a) => !a.dead);
+      if (aliveAllies.length > 0) {
+        let bestAlly = aliveAllies[0];
+        let bestD = dist(e.x, e.y, bestAlly.x, bestAlly.y);
+        for (let i = 1; i < aliveAllies.length; i++) {
+          const da = dist(e.x, e.y, aliveAllies[i].x, aliveAllies[i].y);
+          if (da < bestD) {
+            bestD = da;
+            bestAlly = aliveAllies[i];
+          }
         }
+        target = bestAlly;
       }
     }
 
@@ -3698,21 +3807,31 @@ export class CombatEngine {
         const windup = e.attackWindup * jitter;
         e.stateTimer = windup;
 
-        // Predictive target leading for ranged_lead & ground_aoe
-        const leadFactor = chosen === 'ranged_lead' ? 0.28 : chosen === 'ground_aoe' || chosen === 'lob_fire_aoe' ? 0.22 : 0;
-        const clampedLead = clampToArena(p.x + p.vx * leadFactor, p.y + p.vy * leadFactor, 36, s.bounds || ARENA);
+        // Predictive target leading aimed at actual target (Frodo/Sam OR Player!)
+        const leadFactor =
+          chosen === 'ranged_lead' || chosen === 'mordor_barrage'
+            ? 0.25
+            : chosen === 'ground_aoe' || chosen === 'lob_fire_aoe' || chosen === 'volcanic_cascade'
+            ? 0.22
+            : 0;
+        const clampedLead = clampToArena(
+          target.x + (target.vx || 0) * leadFactor,
+          target.y + (target.vy || 0) * leadFactor,
+          36,
+          s.bounds || ARENA
+        );
         e.windupTargetX = clampedLead.x;
         e.windupTargetY = clampedLead.y;
         const aimAng = angleBetween(e.x, e.y, e.windupTargetX, e.windupTargetY);
 
-        if (chosen === 'ranged_lead' || chosen === 'ranged_fan' || chosen === 'homing_wisp') {
+        if (chosen === 'ranged_lead' || chosen === 'ranged_fan' || chosen === 'mordor_barrage' || chosen === 'homing_wisp') {
           this.vfx.spawnTelegraph({
             type: 'line',
             x: e.x,
             y: e.y,
-            x2: e.x + Math.cos(aimAng) * 340,
-            y2: e.y + Math.sin(aimAng) * 340,
-            width: chosen === 'ranged_fan' ? 22 : 12,
+            x2: e.x + Math.cos(aimAng) * 360,
+            y2: e.y + Math.sin(aimAng) * 360,
+            width: chosen === 'mordor_barrage' ? 30 : chosen === 'ranged_fan' ? 22 : 12,
             duration: windup,
           });
         } else if (chosen === 'charge' || chosen === 'lunge' || chosen === 'line_thrust') {
@@ -3726,26 +3845,33 @@ export class CombatEngine {
             width: chosen === 'line_thrust' ? 24 : e.radius * 1.4,
             duration: windup,
           });
-        } else if (chosen === 'ground_aoe' || chosen === 'lob_fire_aoe' || chosen === 'leap_aoe') {
+        } else if (chosen === 'ground_aoe' || chosen === 'lob_fire_aoe' || chosen === 'leap_aoe' || chosen === 'volcanic_cascade') {
           this.vfx.spawnTelegraph({
             type: 'circle',
             x: e.windupTargetX,
             y: e.windupTargetY,
-            radius: chosen === 'lob_fire_aoe' ? 92 : 82,
+            radius: chosen === 'lob_fire_aoe' || chosen === 'volcanic_cascade' ? 92 : 82,
             duration: windup,
             color: chosen === 'ground_aoe' ? '#c084fc' : '#ff6a1a',
           });
-        } else if (chosen === 'shockwave_ring' || chosen === 'nova_burst' || chosen === 'cleave_aoe' || chosen === 'bomber') {
+        } else if (
+          chosen === 'shockwave_ring' ||
+          chosen === 'nova_burst' ||
+          chosen === 'shadow_spiral' ||
+          chosen === 'cleave_aoe' ||
+          chosen === 'bomber'
+        ) {
           this.vfx.spawnTelegraph({
             type: 'circle',
             x: e.x,
             y: e.y,
-            radius: chosen === 'shockwave_ring' ? 140 : chosen === 'cleave_aoe' ? 92 : 102,
+            radius: chosen === 'shockwave_ring' ? 140 : chosen === 'shadow_spiral' ? 115 : chosen === 'cleave_aoe' ? 92 : 102,
             duration: windup,
+            color: chosen === 'shadow_spiral' ? '#c04cff' : undefined,
           });
         } else if (chosen === 'blink_slash') {
-          // Teleport behind player right at start of windup!
-          const behind = clampToArena(p.x - Math.cos(p.aimAngle) * 68, p.y - Math.sin(p.aimAngle) * 68, e.radius + 10, s.bounds || ARENA);
+          // Teleport behind target right at start of windup!
+          const behind = clampToArena(target.x - Math.cos(aimAng) * 68, target.y - Math.sin(aimAng) * 68, e.radius + 10, s.bounds || ARENA);
           this.vfx.spawnBurst(e.x, e.y, e.accent, 12, 140, 3.5, 0.3);
           e.x = behind.x;
           e.y = behind.y;
@@ -3761,8 +3887,8 @@ export class CombatEngine {
         } else {
           this.vfx.spawnTelegraph({
             type: 'circle',
-            x: p.x,
-            y: p.y,
+            x: target.x,
+            y: target.y,
             radius: 58,
             duration: windup,
           });
@@ -3776,6 +3902,15 @@ export class CombatEngine {
         const atk = e.currentAttack || 'melee';
         const ang = angleBetween(e.x, e.y, e.windupTargetX, e.windupTargetY);
 
+        const hitAlliesInRadius = (cx, cy, rad, dmg) => {
+          if (!s.protectedAllies) return;
+          for (const ally of s.protectedAllies) {
+            if (!ally.dead && dist(cx, cy, ally.x, ally.y) <= rad + ally.radius) {
+              this.damageAlly(ally, Math.round(dmg * 0.82));
+            }
+          }
+        };
+
         if (atk === 'ranged_lead') {
           this.spawnEnemyProjectile({
             x: e.x,
@@ -3787,18 +3922,76 @@ export class CombatEngine {
             shape: 'arrow',
             life: 1.6,
           });
-        } else if (atk === 'ranged_fan') {
-          const count = 3;
-          for (let i = -1; i <= 1; i++) {
+        } else if (atk === 'ranged_fan' || atk === 'mordor_barrage') {
+          // Progressive LOTR Bullet Hell fan density: 3 shots (Act I-II) -> 5 shots (Act III) -> 7 shots (Act IV Mordor!)
+          const halfSpread = atk === 'mordor_barrage' ? (s.actIndex >= 3 ? 3 : 2) : s.actIndex >= 3 ? 3 : s.actIndex >= 2 ? 2 : 1;
+          const stepAng = halfSpread >= 3 ? 0.16 : 0.2;
+          const shape = e.typeId.includes('crossbow') || e.typeId.includes('archer') || e.typeId.includes('lancer') || atk === 'mordor_barrage' ? 'arrow' : 'orb';
+          for (let i = -halfSpread; i <= halfSpread; i++) {
             this.spawnEnemyProjectile({
               x: e.x,
               y: e.y,
-              angle: ang + i * 0.24,
-              speed: e.projectileSpeed * 0.92,
+              angle: ang + i * stepAng,
+              speed: (e.projectileSpeed || 460) * (s.actIndex >= 3 ? 0.84 : 0.92),
               damage: e.damage,
               color: e.accent || '#ff6a1a',
-              shape: e.typeId.includes('crossbow') || e.typeId.includes('archer') || e.typeId.includes('lancer') ? 'arrow' : 'orb',
-              life: 1.75,
+              shape,
+              life: 2.0,
+            });
+          }
+        } else if (atk === 'shadow_spiral') {
+          // Mordor LOTR Bullet Hell: Twin counter-rotated Black Speech rings rippling outward!
+          sound.playMagic(false);
+          const bolts = s.actIndex >= 3 ? 10 : 8;
+          const baseRot = this.state.elapsed * 1.4;
+          for (let i = 0; i < bolts; i++) {
+            const a1 = baseRot + (i / bolts) * Math.PI * 2;
+            this.spawnEnemyProjectile({
+              x: e.x,
+              y: e.y,
+              angle: a1,
+              speed: 255,
+              damage: Math.max(16, e.damage - 4),
+              color: e.accent || '#c04cff',
+              shape: 'orb',
+              radius: 8,
+              life: 2.35,
+            });
+            // Offset outer ring creates weaving bullet-hell corridors to dash through!
+            this.spawnEnemyProjectile({
+              x: e.x,
+              y: e.y,
+              angle: a1 + Math.PI / bolts,
+              speed: 345,
+              damage: Math.max(16, e.damage - 4),
+              color: '#ff491c',
+              shape: 'orb',
+              radius: 7,
+              life: 1.95,
+            });
+          }
+        } else if (atk === 'volcanic_cascade') {
+          // Mordor / Orthanc Lava Cascade: fiery fissure eruption + 8 molten ember projectiles!
+          sound.playBossSlam();
+          const rad = 92;
+          this.vfx.spawnShockwave(e.windupTargetX, e.windupTargetY, rad, '#ff551a', 0.42, 7);
+          this.vfx.spawnBurst(e.windupTargetX, e.windupTargetY, '#ff6a1a', 20, 210, 4.5);
+          if (dist(e.windupTargetX, e.windupTargetY, p.x, p.y) <= rad + p.radius) {
+            this.damagePlayer(e.damage + 2, e);
+          }
+          hitAlliesInRadius(e.windupTargetX, e.windupTargetY, rad, e.damage);
+          const embers = s.actIndex >= 3 ? 8 : 6;
+          for (let i = 0; i < embers; i++) {
+            this.spawnEnemyProjectile({
+              x: e.windupTargetX,
+              y: e.windupTargetY,
+              angle: ang + (i / embers) * Math.PI * 2,
+              speed: 265,
+              damage: Math.max(16, e.damage - 6),
+              color: '#ff7722',
+              shape: 'orb',
+              radius: 8,
+              life: 1.85,
             });
           }
         } else if (atk === 'homing_wisp') {
@@ -3824,7 +4017,6 @@ export class CombatEngine {
         } else if (atk === 'line_thrust') {
           sound.playSlash(true);
           this.vfx.spawnSlash(e.x, e.y, ang, 125, 0.7, '#e2e8f0', 0.18, 12);
-          // Line segment hit check along pike thrust
           for (let step = 30; step <= 180; step += 30) {
             const px = e.x + Math.cos(ang) * step;
             const py = e.y + Math.sin(ang) * step;
@@ -3832,6 +4024,7 @@ export class CombatEngine {
               this.damagePlayer(e.damage, e);
               break;
             }
+            hitAlliesInRadius(px, py, 24, e.damage);
           }
         } else if (atk === 'leap_aoe') {
           sound.playBossSlam();
@@ -3842,6 +4035,7 @@ export class CombatEngine {
           if (dist(e.x, e.y, p.x, p.y) <= 90 + p.radius) {
             this.damagePlayer(e.damage + 3, e);
           }
+          hitAlliesInRadius(e.x, e.y, 90, e.damage);
         } else if (atk === 'ground_aoe' || atk === 'lob_fire_aoe') {
           sound.playBossSlam();
           const rad = atk === 'lob_fire_aoe' ? 94 : 84;
@@ -3851,6 +4045,7 @@ export class CombatEngine {
           if (dist(e.windupTargetX, e.windupTargetY, p.x, p.y) <= rad + p.radius) {
             this.damagePlayer(e.damage + 2, e);
           }
+          hitAlliesInRadius(e.windupTargetX, e.windupTargetY, rad, e.damage);
         } else if (atk === 'shockwave_ring') {
           sound.playBossSlam();
           this.vfx.spawnShockwave(e.x, e.y, 146, e.accent || '#fbbf24', 0.4, 7);
@@ -3858,19 +4053,20 @@ export class CombatEngine {
           if (dist(e.x, e.y, p.x, p.y) <= 146 + p.radius) {
             this.damagePlayer(e.damage + 3, e);
           }
+          hitAlliesInRadius(e.x, e.y, 146, e.damage);
         } else if (atk === 'nova_burst') {
           sound.playMagic(false);
-          const bolts = 6;
+          const bolts = s.actIndex >= 3 ? 12 : s.actIndex >= 2 ? 10 : 6;
           for (let i = 0; i < bolts; i++) {
             this.spawnEnemyProjectile({
               x: e.x,
               y: e.y,
               angle: (i / bolts) * Math.PI * 2 + this.state.elapsed,
-              speed: 310,
+              speed: s.actIndex >= 3 ? 285 : 310,
               damage: e.damage - 2,
               color: e.accent || '#c04cff',
               shape: 'orb',
-              life: 1.65,
+              life: 1.9,
             });
           }
         } else if (atk === 'cleave_aoe' || atk === 'blink_slash') {
@@ -3880,6 +4076,7 @@ export class CombatEngine {
           if (dist(e.x, e.y, p.x, p.y) <= rad + p.radius) {
             this.damagePlayer(e.damage + 2, e);
           }
+          hitAlliesInRadius(e.x, e.y, rad, e.damage);
         } else if (atk === 'bomber') {
           sound.playBossSlam();
           this.vfx.spawnShockwave(e.x, e.y, 108, '#ff7722', 0.35);
@@ -3887,6 +4084,7 @@ export class CombatEngine {
           if (dist(e.x, e.y, p.x, p.y) <= 108 + p.radius) {
             this.damagePlayer(e.damage, e);
           }
+          hitAlliesInRadius(e.x, e.y, 108, e.damage);
           if (this.paused || p.hp <= 0) return;
           this.handleEnemyDeath(e);
           return;
@@ -3895,13 +4093,7 @@ export class CombatEngine {
           if (dist(e.x, e.y, p.x, p.y) <= 70 + p.radius) {
             this.damagePlayer(e.damage, e);
           }
-          if (s.protectedAllies) {
-            for (const ally of s.protectedAllies) {
-              if (!ally.dead && dist(e.x, e.y, ally.x, ally.y) <= 70 + ally.radius) {
-                this.damageAlly(ally, Math.round(e.damage * 0.8));
-              }
-            }
-          }
+          hitAlliesInRadius(e.x, e.y, 70, e.damage);
         }
 
         e.state = 'chase';
@@ -4054,6 +4246,27 @@ export class CombatEngine {
     let target = p;
     if (b.bossId === 'boromir') {
       b.tauntTimer = Math.max(0, (b.tauntTimer || 0) - dt);
+      b.summonCooldown = (b.summonCooldown ?? 9.5) - dt;
+      if (b.summonCooldown <= 0) {
+        b.summonCooldown = bs.phase >= 2 ? 9.0 : 11.5;
+        const aliveMinions = s.enemies.filter((e) => !e.dead && !e.isBoss).length;
+        if (aliveMinions < 5) {
+          const toSpawn = Math.min(2, 5 - aliveMinions);
+          for (let i = 0; i < toSpawn; i++) {
+            const pos = clampToArena((Math.random() - 0.5) * 720, -240 + Math.random() * 140, 60, s.bounds || ARENA);
+            s.portals.push({
+              x: pos.x,
+              y: pos.y,
+              timer: 0.9,
+              duration: 0.9,
+              color: '#e0c068',
+              enemyType: Math.random() < 0.4 ? 'uruk_hai' : 'orc',
+              hpScale: 0.85,
+            });
+          }
+          this.vfx.spawnText(b.x, b.y - 82, 'ORCS! SEIZE THE HALFLINGS!', '#fde047', 14.5, true);
+        }
+      }
       const aliveAllies = (s.protectedAllies || []).filter((a) => !a.dead);
       if (b.tauntTimer <= 0 && aliveAllies.length > 0) {
         let chosenAlly = aliveAllies.find((a) => a.id === b.targetAllyId);

@@ -46,13 +46,16 @@ function getOnboardingState() {
 function syncOnboardingTarget() {
   if (!combat.state || !combat.state.isHub) return;
   const ob = getOnboardingState();
-  combat.state.onboardingTarget = ob.completed
-    ? null
-    : !ob.pickedHero
-    ? 'heroes'
-    : !ob.pickedWeapon
-    ? 'weapons'
-    : 'embark';
+  const runsAttempted = (save.stats && save.stats.runsAttempted) || 0;
+  combat.state.onboardingTarget = !ob.completed
+    ? !ob.pickedHero
+      ? 'heroes'
+      : !ob.pickedWeapon
+      ? 'weapons'
+      : 'embark'
+    : runsAttempted >= 1 && !ob.mirrorGuided
+    ? 'mirror'
+    : null;
 }
 
 function embarkFromHub() {
@@ -102,6 +105,8 @@ function enterRivendellHub() {
   if (!ob.introSeen) {
     combat.pauseForModal();
     ui.openPrologueModal();
+  } else if (ob.completed && save.stats && save.stats.runsAttempted >= 1 && !ob.mirrorGuided) {
+    ui.showToast('✦ Walk Southwest to the Mirror of Galadriel to spend your Mithril on permanent Hero skills!');
   }
 }
 
