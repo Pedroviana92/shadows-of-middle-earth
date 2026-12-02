@@ -29,6 +29,12 @@ export function createDefaultSave() {
     mithril: 0,
     // Per-character Mirror of Galadriel skill ranks: heroMirrorRanks[heroId][skillId] = rank
     heroMirrorRanks: createDefaultHeroMirrorRanks(),
+    onboarding: {
+      introSeen: false,
+      pickedHero: false,
+      pickedWeapon: false,
+      completed: false,
+    },
     stats: {
       runsAttempted: 0,
       runsCleared: 0,
@@ -57,6 +63,11 @@ export function loadSave() {
       }
     }
 
+    const existingRuns = (parsed.stats && parsed.stats.runsAttempted) || 0;
+    const defaultOnboarding = existingRuns > 0
+      ? { introSeen: false, pickedHero: true, pickedWeapon: true, completed: true }
+      : { ...def.onboarding };
+
     const merged = {
       ...def,
       ...parsed,
@@ -64,6 +75,7 @@ export function loadSave() {
       unlockedWeapons: Array.from(new Set([...def.unlockedWeapons, ...(parsed.unlockedWeapons || [])])),
       defeatedBosses: { ...def.defeatedBosses, ...(parsed.defeatedBosses || {}) },
       heroMirrorRanks,
+      onboarding: { ...defaultOnboarding, ...(parsed.onboarding || {}) },
       stats: { ...def.stats, ...(parsed.stats || {}) },
     };
 

@@ -48,6 +48,7 @@
       <div class="currency-row">
         <span class="cur gold" title="Silver Pennies">◉ <b id="hud-gold">0</b></span>
         <span class="cur mithril" title="Mithril Shards">◆ <b id="hud-mithril">0</b></span>
+        <button id="btn-controls-hud" class="icon-btn controls-help-btn" title="Controls &amp; Commands Guide">? Controls</button>
         <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
         <button id="btn-pause" class="icon-btn" title="Pause / Return to Rivendell">☰</button>
       </div>
@@ -70,6 +71,7 @@
           <div class="ability-slot" id="slot-attack">
             <span class="key">LMB</span>
             <span class="lbl">Attack</span>
+            <span class="slot-sub">Hold: Charge</span>
             <div class="cd-overlay"></div>
           </div>
           <div class="ability-slot" id="slot-special">
@@ -96,6 +98,12 @@
         <div id="hud-boons" class="boon-pills"></div>
       </div>
     </div>
+
+    <!-- In-Run Bottom-Center Context Interact Prompt (Doors, Hidden Caches, Hobbits) -->
+    <button id="run-interact-prompt" class="hub-interact-prompt hidden">
+      <span class="prompt-key" id="run-interact-key">E</span>
+      <span id="run-interact-text">Interact</span>
+    </button>
   </div>
 
   <!-- Toast Notifications -->
@@ -137,11 +145,15 @@
         <span><b>SPACE</b> Dash</span>
         <span><b>E</b> Interact at Stations</span>
       </div>
+      <!-- First-Entry Rivendell Quest Preparation Checklist -->
+      <div id="hub-onboarding-card" class="hub-onboarding-card hidden"></div>
     </div>
 
     <div class="hub-hud-top-right">
       <div class="currency-row">
         <span class="cur mithril" title="Mithril Shards">◆ Mithril: <b id="hub-mithril">0</b></span>
+        <button id="btn-hub-story" class="icon-btn controls-help-btn" title="Story &amp; Quest Prologue">📖 Story</button>
+        <button id="btn-hub-controls" class="icon-btn controls-help-btn" title="Controls &amp; Commands Guide">? Controls</button>
         <button id="hub-mute-btn" class="icon-btn" title="Toggle Sound">🔊</button>
       </div>
       <div class="hub-quick-nav">

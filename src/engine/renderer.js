@@ -2249,6 +2249,28 @@ export class GameRenderer {
       ctx.strokeStyle = '#09090d';
       ctx.strokeText(`[${sc.interact}] ${st.actionLabel}`, 0, floatY - 26);
       ctx.fillText(`[${sc.interact}] ${st.actionLabel}`, 0, floatY - 26);
+    } else if (state && state.onboardingTarget === st.id) {
+      // Bright animated golden quest beacon guiding new players to Hero -> Weapon -> Embark!
+      const bob = Math.sin(this.time * 5.2) * 5;
+      const beaconPulse = 0.65 + 0.35 * Math.sin(this.time * 4.5);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${0.85 * beaconPulse})`;
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 6, 56 + beaconPulse * 8, 30 + beaconPulse * 4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const tag =
+        st.id === 'heroes'
+          ? '⬇ STEP 1: PICK HERO'
+          : st.id === 'weapons'
+          ? '⬇ STEP 2: PICK WEAPON'
+          : '⬇ STEP 3: EMBARK!';
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 12.5px "Segoe UI", sans-serif';
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = '#09090d';
+      ctx.strokeText(tag, 0, floatY - 28 + bob);
+      ctx.fillText(tag, 0, floatY - 28 + bob);
     }
 
     ctx.restore();

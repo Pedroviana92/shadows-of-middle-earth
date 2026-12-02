@@ -19,13 +19,26 @@ export function buildEmblemSVG(color, symbol) {
 }
 
 export class GameUI {
-  constructor({ save, onStartRun, onReturnHub, onResumeCombat, onSelectionChange, onOpenHubStationFromBtn }) {
+  constructor({
+    save,
+    onStartRun,
+    onReturnHub,
+    onResumeCombat,
+    onSelectionChange,
+    onOpenHubStationFromBtn,
+    onOpenPrologue,
+    onOpenControls,
+    onRunInteractClick,
+  }) {
     this.save = save;
     this.onStartRun = onStartRun;
     this.onReturnHub = onReturnHub;
     this.onResumeCombat = onResumeCombat;
     this.onSelectionChange = onSelectionChange;
     this.onOpenHubStationFromBtn = onOpenHubStationFromBtn;
+    this.onOpenPrologue = onOpenPrologue;
+    this.onOpenControls = onOpenControls;
+    this.onRunInteractClick = onRunInteractClick;
 
     this.hubHud = document.getElementById('hub-hud');
     this.hud = document.getElementById('hud');
@@ -37,6 +50,10 @@ export class GameUI {
     this.interactPrompt = document.getElementById('hub-interact-prompt');
     this.interactPromptKey = document.getElementById('hub-interact-key');
     this.interactPromptText = document.getElementById('hub-interact-text');
+    this.runInteractPrompt = document.getElementById('run-interact-prompt');
+    this.runInteractKey = document.getElementById('run-interact-key');
+    this.runInteractText = document.getElementById('run-interact-text');
+    this.onboardingCard = document.getElementById('hub-onboarding-card');
     this.activeWeaponGroup = 'all';
     this.previewHeroId = null;
     this.previewWeaponId = null;
@@ -44,16 +61,40 @@ export class GameUI {
     this.controlScheme = getControlScheme('keyboard');
     this.activeStationId = null;
     this.activePauseState = null;
+    this.activeSpecialModal = null; // 'prologue' | 'controls' | null
 
     this.bindEvents();
+  }
+
+  ensureOnboarding() {
+    if (!this.save.onboarding || typeof this.save.onboarding !== 'object') {
+      const hasRuns = (this.save.stats && this.save.stats.runsAttempted > 0) || false;
+      this.save.onboarding = {
+        introSeen: false,
+        pickedHero: hasRuns,
+        pickedWeapon: hasRuns,
+        completed: hasRuns,
+      };
+    }
+    return this.save.onboarding;
+  }
+
+  formatKeycap(label) {
+    const cls =
+      this.controlScheme.mode === 'ps5'
+        ? 'ps5-btn'
+        : this.controlScheme.mode === 'xbox'
+        ? 'xbox-btn'
+        : '';
+    return `<kbd class="keycap ${cls}">${label}</kbd>`;
   }
 
   buildControlsReferenceHTML() {
     const sc = this.controlScheme;
     const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
     const switchHint = sc.isController
-      ? 'Press any key or move mouse to switch to Keyboard'
-      : 'Connect a PS5 DualSense or press any controller button to switch';
+      ? 'Press any key or move your mouse to switch back to Keyboard & Mouse'
+      : 'Connect a PS5 DualSense or press any controller button to switch automatically';
     return `
       <div class="controls-reference-box">
         <div class="controls-ref-header">
@@ -61,16 +102,16 @@ export class GameUI {
           <span class="input-mode-badge ${badgeCls}">${sc.badge}</span>
         </div>
         <div class="controls-ref-grid">
-          <div class="controls-ref-item"><span>Move</span><b>${sc.move}</b></div>
-          <div class="controls-ref-item"><span>Aim</span><b>${sc.aim}</b></div>
-          <div class="controls-ref-item"><span>Attack</span><b>${sc.attack}</b></div>
-          <div class="controls-ref-item"><span>Charged Strike</span><b>${sc.charge}</b></div>
-          <div class="controls-ref-item"><span>Special</span><b>${sc.special}</b></div>
-          <div class="controls-ref-item"><span>Cast</span><b>${sc.cast}</b></div>
-          <div class="controls-ref-item"><span>Dash</span><b>${sc.dash}</b></div>
-          <div class="controls-ref-item"><span>Interact</span><b>${sc.interact}</b></div>
-          <div class="controls-ref-item"><span>One Ring</span><b>${sc.ring}</b></div>
-          <div class="controls-ref-item"><span>Menus / Back</span><b>${sc.confirm} / ${sc.back}</b></div>
+          <div class="controls-ref-item"><span>Move</span>${this.formatKeycap(sc.move)}</div>
+          <div class="controls-ref-item"><span>Aim</span>${this.formatKeycap(sc.aim)}</div>
+          <div class="controls-ref-item"><span>Attack</span>${this.formatKeycap(sc.attack)}</div>
+          <div class="controls-ref-item"><span>Charged Strike</span>${this.formatKeycap(sc.charge)}</div>
+          <div class="controls-ref-item"><span>Special</span>${this.formatKeycap(sc.special)}</div>
+          <div class="controls-ref-item"><span>Cast</span>${this.formatKeycap(sc.cast)}</div>
+          <div class="controls-ref-item"><span>Dash</span>${this.formatKeycap(sc.dash)}</div>
+          <div class="controls-ref-item"><span>Interact</span>${this.formatKeycap(sc.interact)}</div>
+          <div class="controls-ref-item"><span>One Ring</span>${this.formatKeycap(sc.ring)}</div>
+          <div class="controls-ref-item"><span>Confirm / Back</span>${this.formatKeycap(`${sc.confirm} / ${sc.back}`)}</div>
         </div>
         <div style="margin-top:8px;font-size:11px;color:var(--muted);">${switchHint}</div>
       </div>
@@ -81,8 +122,9 @@ export class GameUI {
     this.controlScheme = scheme || getControlScheme('keyboard');
     const sc = this.controlScheme;
     const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
+    const k = (lbl) => this.formatKeycap(lbl);
 
-    // 1. Update Combat Top-Left Commands Bar
+    // 1. Update Combat Top-Left Commands Bar with crisp keycap badges!
     const hudPill = document.getElementById('hud-controls-pill');
     if (hudPill) {
       const prevRing = document.getElementById('hud-ring-hint');
@@ -93,14 +135,14 @@ export class GameUI {
         : true;
       hudPill.innerHTML = `
         <span class="input-mode-badge ${badgeCls}" id="hud-input-badge">${sc.badge}</span>
-        <span><b>${sc.move}</b> Move</span>
-        ${sc.isController ? `<span><b>${sc.aim}</b> Aim</span>` : ''}
-        <span><b>${sc.attack}</b> Attack / <b>Hold</b> Charge</span>
-        <span><b>${sc.special}</b> Special</span>
-        <span><b>${sc.cast}</b> Cast</span>
-        <span><b>${sc.dash}</b> Dash</span>
-        <span><b>${sc.interact}</b> Interact</span>
-        <span id="hud-ring-hint" class="${ringHidden ? 'hidden ' : ''}ring-gold"><b>${sc.ring}</b> One Ring</span>
+        <span class="cmd-chip">${k(sc.move)} Move</span>
+        ${sc.isController ? `<span class="cmd-chip">${k(sc.aim)} Aim</span>` : ''}
+        <span class="cmd-chip">${k(sc.attack)} Attack · <b>Hold</b> Charge</span>
+        <span class="cmd-chip">${k(sc.special)} Special</span>
+        <span class="cmd-chip">${k(sc.cast)} Cast</span>
+        <span class="cmd-chip">${k(sc.dash)} Dash</span>
+        <span class="cmd-chip">${k(sc.interact)} Interact</span>
+        <span id="hud-ring-hint" class="cmd-chip ${ringHidden ? 'hidden ' : ''}ring-gold">${k(sc.ring)} One Ring</span>
       `;
     }
 
@@ -109,12 +151,12 @@ export class GameUI {
     if (hubPill) {
       hubPill.innerHTML = `
         <span class="input-mode-badge ${badgeCls}" id="hub-input-badge">${sc.badge}</span>
-        <span><b>${sc.move}</b> Walk Courtyard</span>
-        <span><b>${sc.attack}</b> Test / <b>Hold</b> Charge</span>
-        <span><b>${sc.special}</b> Special</span>
-        <span><b>${sc.cast}</b> Cast</span>
-        <span><b>${sc.dash}</b> Dash</span>
-        <span><b>${sc.interact}</b> Interact at Stations</span>
+        <span class="cmd-chip">${k(sc.move)} Walk Courtyard</span>
+        <span class="cmd-chip">${k(sc.attack)} Test / <b>Hold</b> Charge</span>
+        <span class="cmd-chip">${k(sc.special)} Special</span>
+        <span class="cmd-chip">${k(sc.cast)} Cast</span>
+        <span class="cmd-chip">${k(sc.dash)} Dash</span>
+        <span class="cmd-chip">${k(sc.interact)} Interact at Stations</span>
       `;
     }
 
@@ -131,14 +173,17 @@ export class GameUI {
       if (el) el.textContent = label;
     }
 
-    // 4. Update Rivendell Hub Bottom Interact Prompt Key
-    if (this.interactPromptKey) {
-      this.interactPromptKey.textContent = sc.interact;
-    }
+    // 4. Update Rivendell Hub & In-Run Bottom Interact Prompt Keys
+    if (this.interactPromptKey) this.interactPromptKey.textContent = sc.interact;
+    if (this.runInteractKey) this.runInteractKey.textContent = sc.interact;
 
-    // 5. Live-refresh open Pause or Station modal so commands update immediately!
+    // 5. Live-refresh open Pause, Controls, Prologue, or Station modal so commands update immediately!
     if (this.modalOverlay && !this.modalOverlay.classList.contains('hidden')) {
-      if (this.activePauseState && document.getElementById('pause-resume')) {
+      if (this.activeSpecialModal === 'prologue') {
+        this.openPrologueModal();
+      } else if (this.activeSpecialModal === 'controls') {
+        this.openControlsModal();
+      } else if (this.activePauseState && document.getElementById('pause-resume')) {
         this.openPauseModal(this.activePauseState);
       } else if (this.activeStationId) {
         this.openHubStationModal(this.activeStationId);
@@ -159,6 +204,32 @@ export class GameUI {
         if (this.lastNearStationId && this.onOpenHubStationFromBtn) {
           this.onOpenHubStationFromBtn(this.lastNearStationId);
         }
+      });
+    }
+
+    if (this.runInteractPrompt) {
+      this.runInteractPrompt.addEventListener('click', () => {
+        if (this.onRunInteractClick) this.onRunInteractClick();
+      });
+    }
+
+    const hubStoryBtn = document.getElementById('btn-hub-story');
+    if (hubStoryBtn) {
+      hubStoryBtn.addEventListener('click', () => {
+        if (this.onOpenPrologue) this.onOpenPrologue();
+      });
+    }
+
+    const hubControlsBtn = document.getElementById('btn-hub-controls');
+    const hudControlsBtn = document.getElementById('btn-controls-hud');
+    if (hubControlsBtn) {
+      hubControlsBtn.addEventListener('click', () => {
+        if (this.onOpenControls) this.onOpenControls();
+      });
+    }
+    if (hudControlsBtn) {
+      hudControlsBtn.addEventListener('click', () => {
+        if (this.onOpenControls) this.onOpenControls();
       });
     }
 
@@ -225,6 +296,224 @@ export class GameUI {
         defs > 0 ? `<span><b>${'🔥'.repeat(defs)}</b></span>` : ''
       }${ringTag ? `<span style="color:#fde047;"><b>${ringTag}</b></span>` : ''}`;
     }
+
+    this.renderOnboardingChecklist();
+  }
+
+  renderOnboardingChecklist() {
+    if (!this.onboardingCard) return;
+    const ob = this.ensureOnboarding();
+    if (ob.completed) {
+      this.onboardingCard.classList.add('hidden');
+      return;
+    }
+
+    const hero = getCharacterById(this.save.selectedHeroId);
+    const weapon = getWeaponById(this.save.selectedWeaponId);
+    const step1Done = Boolean(ob.pickedHero);
+    const step2Done = Boolean(ob.pickedWeapon);
+    const readyToEmbark = step1Done && step2Done;
+
+    this.onboardingCard.classList.remove('hidden');
+    this.onboardingCard.innerHTML = `
+      <div class="onboard-title">✦ PREPARE TO HALT SAURON'S RETURN</div>
+      <div class="onboard-sub">Before entering the dungeon rooms, choose your <b>Hero</b> and <b>Weapon</b> in Rivendell:</div>
+      <div class="onboard-steps">
+        <button class="onboard-step ${step1Done ? 'done' : 'active'}" data-onboard-station="heroes">
+          <span>${step1Done ? '✓' : '1.'} <b>${step1Done ? `Hero: ${hero.name}` : 'Pick Your Character'}</b> (Fellowship Council · West)</span>
+          <span class="onboard-step-tag">${step1Done ? 'DONE' : 'GO ➔'}</span>
+        </button>
+        <button class="onboard-step ${step2Done ? 'done' : step1Done ? 'active' : ''}" data-onboard-station="weapons">
+          <span>${step2Done ? '✓' : '2.'} <b>${step2Done ? `Weapon: ${weapon.shortName}` : 'Pick Your Weapon'}</b> (Armory · East)</span>
+          <span class="onboard-step-tag">${step2Done ? 'DONE' : 'GO ➔'}</span>
+        </button>
+        <button class="onboard-step ${readyToEmbark ? 'active' : ''}" data-onboard-station="embark">
+          <span>3. <b>Embark Into the Rooms</b> (Northern Gates)</span>
+          <span class="onboard-step-tag">${readyToEmbark ? 'READY ➔' : 'LOCKED'}</span>
+        </button>
+      </div>
+    `;
+
+    this.onboardingCard.querySelectorAll('[data-onboard-station]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const stId = btn.dataset.onboardStation;
+        if (this.onOpenHubStationFromBtn) this.onOpenHubStationFromBtn(stId);
+      });
+    });
+  }
+
+  // ---------------- PROLOGUE STORY & FULL CONTROLS GUIDE MODALS ----------------
+
+  openPrologueModal() {
+    const ob = this.ensureOnboarding();
+    this.activeSpecialModal = 'prologue';
+    this.activeStationId = null;
+    this.activePauseState = null;
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.add('station-modal');
+    this.modalBox.scrollTop = 0;
+
+    const sc = this.controlScheme;
+    const k = (lbl) => this.formatKeycap(lbl);
+
+    this.modalBox.innerHTML = `
+      <div class="modal-header" style="margin-bottom:14px;">
+        ${buildEmblemSVG('#fde047', '💍')}
+        <div>
+          <div class="eyebrow" style="color:#fde047;">THE THIRD AGE OF MIDDLE-EARTH • COUNCIL OF ELROND</div>
+          <h2>THE SHADOW RISES ANEW</h2>
+          <p class="modal-quote">“The world is changed. I feel it in the water. I feel it in the earth. Much that once was is lost...”</p>
+        </div>
+      </div>
+
+      <div class="prologue-lead">
+        Three thousand years after Isildur cut the <b>One Ring</b> from the Dark Lord's hand, <b>Sauron</b> stirs once more behind the Black Gate of Mordor.
+        His spirit gathers ancient evils across Middle-earth — waking the <b>Nazgûl</b>, corrupting <b>Saruman of Isengard</b>, and whispering temptation into the hearts of Men — so that he may reclaim the Ring and return in full terrible form.<br/><br/>
+        <b>Your Quest:</b> From the sanctuary of <b>Rivendell</b>, you must embark through four perilous realms of dungeon rooms, vanquish Sauron's champions, and defeat the Dark Lord himself before his return consumes Middle-earth. Should you fall in battle, Rivendell will recall you — spend earned <b>Mithril Shards</b> at the <b>Mirror of Galadriel</b> to grow stronger for the next attempt.
+      </div>
+
+      <div class="saga-grid">
+        <div class="saga-card">
+          <h4>Act I · Mines of Moria &amp; Amon Hen</h4>
+          <p>Brave the dark Dwarven corridors of Khazad-dûm, uncover hidden relics, and face a Ring-corrupted <b>Boromir</b> — protect <b>Frodo &amp; Sam</b> at all costs!</p>
+        </div>
+        <div class="saga-card">
+          <h4>Act II · Weathertop (Amon Sûl)</h4>
+          <p>Climb the windswept watchtower ruins and pierce the shadow-illusions of <b>The Nazgûl</b> to strike down the true Ringwraith.</p>
+        </div>
+        <div class="saga-card">
+          <h4>Act III · Isengard (Orthanc)</h4>
+          <p>Storm the blazing iron foundries of <b>Saruman the White</b>, breaking his arcane barriers and Uruk-hai warhost.</p>
+        </div>
+        <div class="saga-card">
+          <h4>Act IV · Mordor (Mount Doom)</h4>
+          <p>Cross the volcanic caldera of Gorgoroth and vanquish <b>Sauron</b> himself — tracking his ash footprints when he slips on the One Ring!</p>
+        </div>
+      </div>
+
+      <div class="prologue-prep-box">
+        <h4>BEFORE YOU ENTER THE ROOMS — PREPARE IN RIVENDELL</h4>
+        <div class="prep-steps-row">
+          <div class="prep-step-pill"><b>1. Pick Your Character</b>Walk West to the <i>Fellowship Council</i> to choose your hero (Aragorn, Legolas, Gimli &amp; unlock more!).</div>
+          <div class="prep-step-pill"><b>2. Pick Your Weapon</b>Walk East to the <i>Armory of Rivendell</i> to pick your arm — and test combos on the Training Dummy!</div>
+          <div class="prep-step-pill"><b>3. Embark Through the Gates</b>Walk North to the <i>Gates of Rivendell</i> to enter the chambers and stop Sauron's return!</div>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:9px 12px;border-radius:9px;background:rgba(10,14,24,0.86);border:1px solid rgba(255,255,255,0.1);margin-bottom:14px;font-size:12px;color:#e2e8f0;">
+        <span class="cmd-chip">${k(sc.move)} Move</span>
+        <span class="cmd-chip">${k(sc.attack)} Attack · <b>Hold</b> Charge</span>
+        <span class="cmd-chip">${k(sc.special)} Special</span>
+        <span class="cmd-chip">${k(sc.cast)} Cast</span>
+        <span class="cmd-chip">${k(sc.dash)} Dash</span>
+        <span class="cmd-chip">${k(sc.interact)} Interact</span>
+      </div>
+
+      <div class="modal-actions">
+        <button id="prologue-controls-btn" class="ghost-btn">? Full Controls Guide</button>
+        <button id="prologue-enter-btn" class="primary-cta">${ob.introSeen ? 'RETURN TO RIVENDELL ➔' : 'BEGIN PREPARATION IN RIVENDELL ➔'}</button>
+      </div>
+    `;
+
+    this.modalBox.querySelector('#prologue-controls-btn').addEventListener('click', () => {
+      this.openControlsModal();
+    });
+    this.modalBox.querySelector('#prologue-enter-btn').addEventListener('click', () => {
+      ob.introSeen = true;
+      persistSave(this.save);
+      this.closeModal();
+      this.renderOnboardingChecklist();
+      if (this.onResumeCombat) this.onResumeCombat();
+    });
+  }
+
+  openControlsModal() {
+    this.activeSpecialModal = 'controls';
+    this.activeStationId = null;
+    this.activePauseState = null;
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.add('station-modal');
+    this.modalBox.scrollTop = 0;
+
+    const sc = this.controlScheme;
+    const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
+    const k = (lbl) => this.formatKeycap(lbl);
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow" style="color:#fde047;">HOW TO PLAY • ADAPTIVE COMMANDS</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">Controls &amp; Combat Guide</h2>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="input-mode-badge ${badgeCls}">${sc.badge}</span>
+          <button id="controls-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Close (${sc.back})</button>
+        </div>
+      </div>
+
+      <div class="controls-guide-sections">
+        <div class="controls-guide-card">
+          <h4>MOVEMENT &amp; EVASION</h4>
+          <div class="guide-row">
+            <div><b>Move Character</b><small>Explore corridors, caverns &amp; Rivendell Courtyard</small></div>
+            ${k(sc.move)}
+          </div>
+          <div class="guide-row">
+            <div><b>Aim Attacks</b><small>${sc.isController ? 'Twin-stick aim, or auto-aims toward foes when tapping attack' : 'Point cursor in any 360° direction'}</small></div>
+            ${k(sc.aim)}
+          </div>
+          <div class="guide-row">
+            <div><b>Dash / Dodge</b><small>Grants brief invulnerability &amp; glides safely over lava/hazards</small></div>
+            ${k(sc.dash)}
+          </div>
+        </div>
+
+        <div class="controls-guide-card">
+          <h4>COMBAT &amp; WEAPON SKILLS</h4>
+          <div class="guide-row">
+            <div><b>Primary Attack</b><small>Tap rapidly for fast 3-hit combos</small></div>
+            ${k(sc.attack)}
+          </div>
+          <div class="guide-row">
+            <div><b>Charged Strike</b><small>HOLD until the golden circle fills &amp; release for massive damage!</small></div>
+            ${k(sc.charge)}
+          </div>
+          <div class="guide-row">
+            <div><b>Weapon Special</b><small>Heavy cleave, lunge, shockwave or volley unique to each arm</small></div>
+            ${k(sc.special)}
+          </div>
+          <div class="guide-row">
+            <div><b>Arcane Cast</b><small>Ranged spell or thrown ability — great for distant foes</small></div>
+            ${k(sc.cast)}
+          </div>
+        </div>
+
+        <div class="controls-guide-card">
+          <h4>EXPLORATION &amp; MENUS</h4>
+          <div class="guide-row">
+            <div><b>Interact</b><small>Open Rivendell stations, exit doors, hidden caches &amp; Hobbit aid</small></div>
+            ${k(sc.interact)}
+          </div>
+          <div class="guide-row">
+            <div><b>The One Ring</b><small>Unlock by defeating Sauron — turn unseen for +120% Crit Power</small></div>
+            ${k(sc.ring)}
+          </div>
+          <div class="guide-row">
+            <div><b>Pause / Menus</b><small>Confirm (${sc.confirm}) · Back (${sc.back}) · Pause (${sc.pause})</small></div>
+            ${k(sc.pause)}
+          </div>
+        </div>
+      </div>
+
+      <div style="font-size:12px;color:#cbd5e1;padding:10px 12px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);">
+        💡 <b>Automatic Device Switching:</b> Play with <b>Keyboard + Mouse</b> or connect a <b>PlayStation 5 DualSense / Xbox controller</b> via Bluetooth or USB-C — pressing any button automatically switches every on-screen command!
+      </div>
+    `;
+
+    this.modalBox.querySelector('#controls-close-btn').addEventListener('click', () => {
+      this.closeModal();
+      if (this.onResumeCombat) this.onResumeCombat();
+    });
   }
 
   updateHubHUD(state) {
@@ -309,7 +598,7 @@ export class GameUI {
       const unlocked = this.save.unlockedHeroes.includes(c.id);
       const selected = (this.previewHeroId || this.save.selectedHeroId) === c.id;
       const equipped = this.save.selectedHeroId === c.id;
-      const card = document.createElement('div');
+      const card = document.createElement('button');
       card.className = `hero-card ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}`;
       card.innerHTML = `
         ${buildPortraitSVG(c)}
@@ -321,6 +610,7 @@ export class GameUI {
         if (unlocked) {
           this.previewHeroId = null;
           this.save.selectedHeroId = c.id;
+          this.ensureOnboarding().pickedHero = true;
           if (!this.save.unlockedWeapons.includes(this.save.selectedWeaponId)) {
             this.save.selectedWeaponId = this.save.unlockedWeapons[0] || 'sword';
           }
@@ -339,8 +629,19 @@ export class GameUI {
       grid.appendChild(card);
     }
 
-    this.modalBox.querySelector('#jump-armory-btn').addEventListener('click', () => this.renderWeaponsStationModal());
-    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+    this.modalBox.querySelector('#jump-armory-btn').addEventListener('click', () => {
+      this.ensureOnboarding().pickedHero = true;
+      persistSave(this.save);
+      if (this.onSelectionChange) this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+      this.activeStationId = 'weapons';
+      this.renderWeaponsStationModal();
+    });
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => {
+      this.ensureOnboarding().pickedHero = true;
+      persistSave(this.save);
+      if (this.onSelectionChange) this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+      this.closeStationModal();
+    });
   }
 
   renderWeaponsStationModal() {
@@ -424,6 +725,7 @@ export class GameUI {
         if (unlocked) {
           this.previewWeaponId = null;
           this.save.selectedWeaponId = w.id;
+          this.ensureOnboarding().pickedWeapon = true;
           persistSave(this.save);
           sound.playTone({ freq: 580, endFreq: 860, duration: 0.08, gain: 0.07 });
           if (this.onSelectionChange) {
@@ -438,8 +740,19 @@ export class GameUI {
       wGrid.appendChild(card);
     }
 
-    this.modalBox.querySelector('#jump-heroes-btn').addEventListener('click', () => this.renderHeroesStationModal());
-    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+    this.modalBox.querySelector('#jump-heroes-btn').addEventListener('click', () => {
+      this.ensureOnboarding().pickedWeapon = true;
+      persistSave(this.save);
+      if (this.onSelectionChange) this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+      this.activeStationId = 'heroes';
+      this.renderHeroesStationModal();
+    });
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => {
+      this.ensureOnboarding().pickedWeapon = true;
+      persistSave(this.save);
+      if (this.onSelectionChange) this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+      this.closeStationModal();
+    });
   }
 
   renderMirrorStationModal() {
@@ -605,13 +918,18 @@ export class GameUI {
             <div class="stat-chip"><span>Heroes Unlocked</span><b>${this.save.unlockedHeroes.length} / 7</b></div>
             <div class="stat-chip"><span>Weapons Unlocked</span><b>${this.save.unlockedWeapons.length} / ${WEAPONS.length}</b></div>
           </div>
-          <div class="kit-item"><b>Rivendell Courtyard:</b> Walk to the <b>Fellowship Council</b> (West), <b>Armory</b> (East), <b>Mirror of Galadriel</b> (Southwest), <b>One Ring Pedestal</b> (Southeast), test your weapons on the <b>Training Dummy</b>, and step through the <b>Northern Gates</b> to embark!</div>
+          <div class="kit-item"><b>History of the Shadow:</b> Three millennia after the War of the Last Alliance, Sauron's spirit stirs behind the Black Gate — bending the Nine Nazgûl, Saruman of Isengard, and even the hearts of Men toward the One Ring. Only by cleaving through Moria, Weathertop, Isengard, and Mordor can the Fellowship prevent his full return.</div>
+          <div class="kit-item"><b>Rivendell Courtyard:</b> Visit the <b>Fellowship Council</b> (West) to pick a Hero, the <b>Armory</b> (East) to pick a Weapon, and the <b>Mirror of Galadriel</b> (Southwest) to spend Mithril Shards before stepping through the <b>Northern Gates</b>!</div>
           <div class="kit-item"><b>Hobbit Companions:</b> Seek out Frodo, Samwise, Bilbo, and Merry &amp; Pippin’s Supply Cart between chambers—bonus sanctuaries never reduce your 3 combat rooms!</div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="codex-replay-prologue" class="ghost-btn">📖 Replay Story Prologue</button>
+          </div>
           <div style="margin-top:12px;">${this.buildControlsReferenceHTML()}</div>
         </div>
       </div>
     `;
 
+    this.modalBox.querySelector('#codex-replay-prologue').addEventListener('click', () => this.openPrologueModal());
     this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
   }
 
@@ -764,6 +1082,29 @@ export class GameUI {
       boonWrap.innerHTML = boonsCollected
         .map((b) => `<span class="boon-pill" style="border-color:${b.color};color:${b.color};">${b.name}</span>`)
         .join('');
+    }
+
+    // Clear bottom-center contextual Interact prompt during runs (Doors, Hidden Caches, Hobbits!)
+    if (this.runInteractPrompt && this.runInteractText) {
+      let promptLabel = null;
+      if (state.hobbitNpc && !state.hobbitNpc.used && state.hobbitNpc.near) {
+        promptLabel = `Speak with ${state.hobbitNpc.name}`;
+      } else if (state.hiddenProps) {
+        const nearProp = state.hiddenProps.find((hp) => !hp.opened && hp.near);
+        if (nearProp) {
+          promptLabel = nearProp.breakable ? `Search / Smash ${nearProp.label}` : `Search ${nearProp.label}`;
+        }
+      }
+      if (!promptLabel && state.roomCleared && state.doors) {
+        const nearDoor = state.doors.find((d) => d.hovered);
+        if (nearDoor) promptLabel = `Enter: ${nearDoor.label}`;
+      }
+      if (promptLabel) {
+        this.runInteractPrompt.classList.remove('hidden');
+        this.runInteractText.textContent = promptLabel;
+      } else {
+        this.runInteractPrompt.classList.add('hidden');
+      }
     }
   }
 
@@ -1065,6 +1406,7 @@ export class GameUI {
   closeModal() {
     this.activeStationId = null;
     this.activePauseState = null;
+    this.activeSpecialModal = null;
     this.modalOverlay.classList.add('hidden');
     this.modalBox.classList.remove('station-modal');
   }

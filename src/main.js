@@ -13,7 +13,51 @@ const save = loadSave();
 
 let mode = 'hub'; // 'hub' | 'run'
 
+function getOnboardingState() {
+  if (!save.onboarding || typeof save.onboarding !== 'object') {
+    const hasRuns = (save.stats && save.stats.runsAttempted > 0) || false;
+    save.onboarding = {
+      introSeen: false,
+      pickedHero: hasRuns,
+      pickedWeapon: hasRuns,
+      completed: hasRuns,
+    };
+  }
+  return save.onboarding;
+}
+
+function syncOnboardingTarget() {
+  if (!combat.state || !combat.state.isHub) return;
+  const ob = getOnboardingState();
+  combat.state.onboardingTarget = ob.completed
+    ? null
+    : !ob.pickedHero
+    ? 'heroes'
+    : !ob.pickedWeapon
+    ? 'weapons'
+    : 'embark';
+}
+
 function embarkFromHub() {
+  const ob = getOnboardingState();
+  if (!ob.completed) {
+    if (!ob.pickedHero) {
+      combat.pauseForModal();
+      ui.showToast('Step 1: Choose your Character at the Fellowship Council before entering the rooms!');
+      ui.openHubStationModal('heroes');
+      return;
+    }
+    if (!ob.pickedWeapon) {
+      combat.pauseForModal();
+      ui.showToast('Step 2: Choose your Weapon at the Armory of Rivendell before entering the rooms!');
+      ui.openHubStationModal('weapons');
+      return;
+    }
+    ob.completed = true;
+    ob.introSeen = true;
+    persistSave(save);
+  }
+
   const heroId = save.selectedHeroId;
   const weaponId = save.selectedWeaponId;
   if (!save.unlockedHeroes.includes(heroId)) {
@@ -35,7 +79,13 @@ function enterRivendellHub() {
   mode = 'hub';
   ui.closeModal();
   combat.enterHub(save.selectedHeroId, save.selectedWeaponId);
+  syncOnboardingTarget();
   ui.showHubHUD(combat.state);
+  const ob = getOnboardingState();
+  if (!ob.introSeen) {
+    combat.pauseForModal();
+    ui.openPrologueModal();
+  }
 }
 
 const ui = new GameUI({
@@ -45,10 +95,12 @@ const ui = new GameUI({
   onResumeCombat: () => {
     if (combat.state) combat.state.hitStop = 0;
     combat.paused = false;
+    syncOnboardingTarget();
   },
   onSelectionChange: (heroId, weaponId) => {
     if (mode === 'hub' && combat.state && combat.state.isHub) {
       combat.refreshHubLoadout(heroId, weaponId);
+      syncOnboardingTarget();
       ui.refreshHubHUD(combat.state);
     }
   },
@@ -60,6 +112,19 @@ const ui = new GameUI({
     }
     combat.pauseForModal();
     ui.openHubStationModal(stationId);
+  },
+  onOpenPrologue: () => {
+    combat.pauseForModal();
+    ui.openPrologueModal();
+  },
+  onOpenControls: () => {
+    combat.pauseForModal();
+    ui.openControlsModal();
+  },
+  onRunInteractClick: () => {
+    if (mode === 'run' && !combat.paused) {
+      combat.tryInteract();
+    }
   },
 });
 
@@ -94,9 +159,19 @@ const input = new InputManager({
 
 function handleCloseModalAction() {
   if (ui.modalOverlay.classList.contains('hidden')) return;
-  if (mode === 'hub') {
+  if (ui.activeSpecialModal === 'prologue') {
+    const ob = getOnboardingState();
+    ob.introSeen = true;
+    persistSave(save);
+    ui.closeModal();
+    ui.renderOnboardingChecklist();
+    combat.paused = false;
+    return;
+  }
+  if (mode === 'hub' || ui.activeSpecialModal === 'controls') {
     ui.closeModal();
     combat.paused = false;
+    syncOnboardingTarget();
     return;
   }
   if (document.getElementById('pause-resume') || document.getElementById('shop-close')) {
