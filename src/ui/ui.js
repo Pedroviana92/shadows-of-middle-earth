@@ -1,0 +1,1132 @@
+import { CHARACTERS, getCharacterById } from '../data/characters.js';
+import { WEAPONS, WEAPON_GROUPS, getWeaponById, getWeaponAffinity } from '../data/weapons.js';
+import { getHeroMirrorSkills } from '../data/mirror.js';
+import { generateBoonChoices, applyBoonChoice, recomputeRunModifiers, EXCLUSIVE_GROUPS } from '../data/boons.js';
+import { SHIRE_SHOP } from '../data/hobbits.js';
+import { persistSave, getHeroSkillRank, setHeroSkillRank } from '../engine/save.js';
+import { sound } from '../engine/audio.js';
+import { getControlScheme } from '../engine/input.js';
+import { buildPortraitSVG } from './portraits.js';
+
+export { buildPortraitSVG };
+
+export function buildEmblemSVG(color, symbol) {
+  return `<svg width="56" height="56" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="32" cy="32" r="28" fill="#111420" stroke="${color}" stroke-width="3"/>
+    <circle cx="32" cy="32" r="22" fill="none" stroke="${color}" stroke-opacity="0.4" stroke-width="1.5"/>
+    <text x="32" y="40" text-anchor="middle" fill="${color}" font-size="26" font-family="Georgia, serif" font-weight="bold">${symbol}</text>
+  </svg>`;
+}
+
+export class GameUI {
+  constructor({ save, onStartRun, onReturnHub, onResumeCombat, onSelectionChange, onOpenHubStationFromBtn }) {
+    this.save = save;
+    this.onStartRun = onStartRun;
+    this.onReturnHub = onReturnHub;
+    this.onResumeCombat = onResumeCombat;
+    this.onSelectionChange = onSelectionChange;
+    this.onOpenHubStationFromBtn = onOpenHubStationFromBtn;
+
+    this.hubHud = document.getElementById('hub-hud');
+    this.hud = document.getElementById('hud');
+    this.modalOverlay = document.getElementById('modal-overlay');
+    this.modalBox = document.getElementById('modal-box');
+    this.bossIntro = document.getElementById('boss-intro');
+    this.celebrationBanner = document.getElementById('celebration-banner');
+    this.toastContainer = document.getElementById('toast-container');
+    this.interactPrompt = document.getElementById('hub-interact-prompt');
+    this.interactPromptKey = document.getElementById('hub-interact-key');
+    this.interactPromptText = document.getElementById('hub-interact-text');
+    this.activeWeaponGroup = 'all';
+    this.previewHeroId = null;
+    this.previewWeaponId = null;
+    this.lastNearStationId = null;
+    this.controlScheme = getControlScheme('keyboard');
+    this.activeStationId = null;
+    this.activePauseState = null;
+
+    this.bindEvents();
+  }
+
+  buildControlsReferenceHTML() {
+    const sc = this.controlScheme;
+    const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
+    const switchHint = sc.isController
+      ? 'Press any key or move mouse to switch to Keyboard'
+      : 'Connect a PS5 DualSense or press any controller button to switch';
+    return `
+      <div class="controls-reference-box">
+        <div class="controls-ref-header">
+          <span>COMMANDS &amp; CONTROLS</span>
+          <span class="input-mode-badge ${badgeCls}">${sc.badge}</span>
+        </div>
+        <div class="controls-ref-grid">
+          <div class="controls-ref-item"><span>Move</span><b>${sc.move}</b></div>
+          <div class="controls-ref-item"><span>Aim</span><b>${sc.aim}</b></div>
+          <div class="controls-ref-item"><span>Attack</span><b>${sc.attack}</b></div>
+          <div class="controls-ref-item"><span>Charged Strike</span><b>${sc.charge}</b></div>
+          <div class="controls-ref-item"><span>Special</span><b>${sc.special}</b></div>
+          <div class="controls-ref-item"><span>Cast</span><b>${sc.cast}</b></div>
+          <div class="controls-ref-item"><span>Dash</span><b>${sc.dash}</b></div>
+          <div class="controls-ref-item"><span>Interact</span><b>${sc.interact}</b></div>
+          <div class="controls-ref-item"><span>One Ring</span><b>${sc.ring}</b></div>
+          <div class="controls-ref-item"><span>Menus / Back</span><b>${sc.confirm} / ${sc.back}</b></div>
+        </div>
+        <div style="margin-top:8px;font-size:11px;color:var(--muted);">${switchHint}</div>
+      </div>
+    `;
+  }
+
+  setControlScheme(scheme, state = null) {
+    this.controlScheme = scheme || getControlScheme('keyboard');
+    const sc = this.controlScheme;
+    const badgeCls = sc.mode === 'ps5' ? 'ps5' : sc.mode === 'xbox' ? 'xbox' : '';
+
+    // 1. Update Combat Top-Left Commands Bar
+    const hudPill = document.getElementById('hud-controls-pill');
+    if (hudPill) {
+      const prevRing = document.getElementById('hud-ring-hint');
+      const ringHidden = state && state.player
+        ? !state.player.hasOneRing
+        : prevRing
+        ? prevRing.classList.contains('hidden')
+        : true;
+      hudPill.innerHTML = `
+        <span class="input-mode-badge ${badgeCls}" id="hud-input-badge">${sc.badge}</span>
+        <span><b>${sc.move}</b> Move</span>
+        ${sc.isController ? `<span><b>${sc.aim}</b> Aim</span>` : ''}
+        <span><b>${sc.attack}</b> Attack / <b>Hold</b> Charge</span>
+        <span><b>${sc.special}</b> Special</span>
+        <span><b>${sc.cast}</b> Cast</span>
+        <span><b>${sc.dash}</b> Dash</span>
+        <span><b>${sc.interact}</b> Interact</span>
+        <span id="hud-ring-hint" class="${ringHidden ? 'hidden ' : ''}ring-gold"><b>${sc.ring}</b> One Ring</span>
+      `;
+    }
+
+    // 2. Update Rivendell Hub Commands Bar
+    const hubPill = document.getElementById('hub-controls-pill');
+    if (hubPill) {
+      hubPill.innerHTML = `
+        <span class="input-mode-badge ${badgeCls}" id="hub-input-badge">${sc.badge}</span>
+        <span><b>${sc.move}</b> Walk Courtyard</span>
+        <span><b>${sc.attack}</b> Test / <b>Hold</b> Charge</span>
+        <span><b>${sc.special}</b> Special</span>
+        <span><b>${sc.cast}</b> Cast</span>
+        <span><b>${sc.dash}</b> Dash</span>
+        <span><b>${sc.interact}</b> Interact at Stations</span>
+      `;
+    }
+
+    // 3. Update Bottom-Left Ability Slot Badges
+    const slotKeys = [
+      ['slot-attack', sc.attackShort],
+      ['slot-special', sc.specialShort],
+      ['slot-cast', sc.cast],
+      ['slot-dash', sc.dashShort],
+      ['slot-ring', sc.ring],
+    ];
+    for (const [id, label] of slotKeys) {
+      const el = document.querySelector(`#${id} .key`);
+      if (el) el.textContent = label;
+    }
+
+    // 4. Update Rivendell Hub Bottom Interact Prompt Key
+    if (this.interactPromptKey) {
+      this.interactPromptKey.textContent = sc.interact;
+    }
+
+    // 5. Live-refresh open Pause or Station modal so commands update immediately!
+    if (this.modalOverlay && !this.modalOverlay.classList.contains('hidden')) {
+      if (this.activePauseState && document.getElementById('pause-resume')) {
+        this.openPauseModal(this.activePauseState);
+      } else if (this.activeStationId) {
+        this.openHubStationModal(this.activeStationId);
+      }
+    }
+  }
+
+  bindEvents() {
+    document.querySelectorAll('[data-station]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const stId = btn.dataset.station;
+        if (this.onOpenHubStationFromBtn) this.onOpenHubStationFromBtn(stId);
+      });
+    });
+
+    if (this.interactPrompt) {
+      this.interactPrompt.addEventListener('click', () => {
+        if (this.lastNearStationId && this.onOpenHubStationFromBtn) {
+          this.onOpenHubStationFromBtn(this.lastNearStationId);
+        }
+      });
+    }
+
+    const toggleMute = () => {
+      const muted = sound.toggleMute();
+      const hubBtn = document.getElementById('hub-mute-btn');
+      const runBtn = document.getElementById('btn-mute');
+      if (hubBtn) hubBtn.textContent = muted ? '🔇' : '🔊';
+      if (runBtn) runBtn.textContent = muted ? '🔇' : '🔊';
+    };
+    const hubMute = document.getElementById('hub-mute-btn');
+    const runMute = document.getElementById('btn-mute');
+    if (hubMute) hubMute.addEventListener('click', toggleMute);
+    if (runMute) runMute.addEventListener('click', toggleMute);
+  }
+
+  // ---------------- RIVENDELL COURTYARD HUB HUD ----------------
+
+  showHubHUD(state) {
+    this.hud.classList.add('hidden');
+    this.modalOverlay.classList.add('hidden');
+    this.hideCelebration();
+    this.hubHud.classList.remove('hidden');
+    // Ensure selected hero & weapon are always valid unlocked choices!
+    if (!this.save.unlockedHeroes.includes(this.save.selectedHeroId)) {
+      this.save.selectedHeroId = this.save.unlockedHeroes[0] || 'aragorn';
+    }
+    if (!this.save.unlockedWeapons.includes(this.save.selectedWeaponId)) {
+      this.save.selectedWeaponId = this.save.unlockedWeapons[0] || 'sword';
+    }
+    this.previewHeroId = null;
+    this.previewWeaponId = null;
+    this.refreshHubHUD(state);
+  }
+
+  refreshHubHUD(state) {
+    const mithrilEl = document.getElementById('hub-mithril');
+    if (mithrilEl) mithrilEl.textContent = this.save.mithril;
+
+    const hero = getCharacterById(this.save.selectedHeroId);
+    const weapon = getWeaponById(this.save.selectedWeaponId);
+    const aff = getWeaponAffinity(hero, weapon.id);
+
+    const portraitEl = document.getElementById('hub-portrait');
+    if (portraitEl) portraitEl.innerHTML = buildPortraitSVG(hero);
+
+    const heroLbl = document.getElementById('hub-hero-label');
+    if (heroLbl) heroLbl.textContent = `${hero.name} • ${weapon.shortName}`;
+
+    const subLbl = document.getElementById('hub-weapon-sub');
+    if (subLbl) {
+      subLbl.style.color = aff.color;
+      subLbl.textContent = aff.label;
+    }
+
+    const statsRow = document.getElementById('hub-stats-row');
+    if (statsRow) {
+      const hp = state && state.player ? state.player.maxHp : hero.stats.maxHp;
+      const dmg = Math.round(weapon.stats.attackDamage * aff.dmgMult);
+      const crit = Math.round((hero.stats.critChance + weapon.stats.critChance) * 100);
+      const defs = state && state.player ? state.player.deathDefiances : 0;
+      const ringTag = this.save.oneRingUnlocked && this.save.equipOneRing ? ' • 💍 Ring' : '';
+      statsRow.innerHTML = `<span>HP <b>${hp}</b></span><span>DMG <b>${dmg}</b></span><span>CRIT <b>${crit}%</b></span>${
+        defs > 0 ? `<span><b>${'🔥'.repeat(defs)}</b></span>` : ''
+      }${ringTag ? `<span style="color:#fde047;"><b>${ringTag}</b></span>` : ''}`;
+    }
+  }
+
+  updateHubHUD(state) {
+    if (!state || !state.isHub || !state.hubStations) return;
+    const nearSt = state.hubStations.find((st) => st.near);
+    if (nearSt) {
+      this.lastNearStationId = nearSt.id;
+      this.interactPrompt.classList.remove('hidden');
+      this.interactPromptText.textContent = `${nearSt.label} — ${nearSt.actionLabel}`;
+    } else {
+      this.lastNearStationId = null;
+      this.interactPrompt.classList.add('hidden');
+    }
+  }
+
+  // ---------------- RIVENDELL STATION MODALS ----------------
+
+  openHubStationModal(stationId) {
+    this.activeStationId = stationId;
+    this.activePauseState = null;
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.add('station-modal');
+
+    if (stationId === 'heroes') this.renderHeroesStationModal();
+    else if (stationId === 'weapons') this.renderWeaponsStationModal();
+    else if (stationId === 'mirror') this.renderMirrorStationModal();
+    else if (stationId === 'one_ring') this.renderOneRingStationModal();
+    else if (stationId === 'codex') this.renderCodexStationModal();
+  }
+
+  closeStationModal() {
+    this.closeModal();
+    if (this.onResumeCombat) this.onResumeCombat();
+  }
+
+  renderHeroesStationModal() {
+    const viewHeroId = this.previewHeroId || this.save.selectedHeroId;
+    const active = getCharacterById(viewHeroId);
+    const heroUnlocked = this.save.unlockedHeroes.includes(active.id);
+    const activeWeapon = getWeaponById(this.save.selectedWeaponId);
+    const affinity = getWeaponAffinity(active, activeWeapon.id);
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow">RIVENDELL • FELLOWSHIP COUNCIL</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">Choose Your Hero (${this.save.unlockedHeroes.length} / ${CHARACTERS.length} Unlocked)</h2>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="jump-armory-btn" class="ghost-btn">🗡 Visit Armory</button>
+          <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Return to Courtyard (${this.controlScheme.back})</button>
+        </div>
+      </div>
+      <div class="hero-layout">
+        <div id="modal-hero-grid" class="hero-grid"></div>
+        <aside class="hero-detail">
+          <div class="detail-header">
+            ${buildPortraitSVG(active)}
+            <div>
+              <h2>${active.name}</h2>
+              <div class="detail-weapon">✦ ${active.passiveName}: <span style="color:#cbd5e1;font-weight:400;">${active.passiveDesc}</span></div>
+            </div>
+          </div>
+          <p class="detail-lore">${active.lore}</p>
+          ${heroUnlocked ? '' : `<div class="lock-badge" style="font-size:12px;padding:6px 10px;">🔒 ${active.unlockHint}</div>`}
+          <div class="stat-chips">
+            <div class="stat-chip"><span>Base HP</span><b>${active.stats.maxHp}</b></div>
+            <div class="stat-chip"><span>Move Speed</span><b>${active.stats.moveSpeed}</b></div>
+            <div class="stat-chip"><span>Base Crit</span><b>${Math.round(active.stats.critChance * 100)}%</b></div>
+          </div>
+          <div class="kit-list">
+            <div class="kit-item"><b>Current Equipped Arm:</b> ${activeWeapon.icon} ${activeWeapon.name} — <span style="color:${affinity.color};">${affinity.label}</span></div>
+            <div class="kit-item"><b>Signature Weapons:</b> ${(active.signatureWeapons || []).map((id) => getWeaponById(id).shortName).join(', ')}</div>
+            <div class="kit-item"><b>Tip:</b> Walk east in Rivendell to the <b>Armory Rack</b> to swap between all 14 weapons, or test combos on the <b>Training Dummy</b>!</div>
+          </div>
+        </aside>
+      </div>
+    `;
+
+    const grid = this.modalBox.querySelector('#modal-hero-grid');
+    for (const c of CHARACTERS) {
+      const unlocked = this.save.unlockedHeroes.includes(c.id);
+      const selected = (this.previewHeroId || this.save.selectedHeroId) === c.id;
+      const equipped = this.save.selectedHeroId === c.id;
+      const card = document.createElement('div');
+      card.className = `hero-card ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}`;
+      card.innerHTML = `
+        ${buildPortraitSVG(c)}
+        <h3>${c.name}${equipped ? ' ✓' : ''}</h3>
+        <div class="hero-sub">${c.title.split('•')[0].trim()}</div>
+        ${unlocked ? '' : `<div class="lock-badge">🔒 Locked</div>`}
+      `;
+      card.addEventListener('click', () => {
+        if (unlocked) {
+          this.previewHeroId = null;
+          this.save.selectedHeroId = c.id;
+          if (!this.save.unlockedWeapons.includes(this.save.selectedWeaponId)) {
+            this.save.selectedWeaponId = this.save.unlockedWeapons[0] || 'sword';
+          }
+          persistSave(this.save);
+          sound.playTone({ freq: 520, endFreq: 740, duration: 0.08, gain: 0.07 });
+          if (this.onSelectionChange) {
+            this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+          }
+        } else {
+          // Inspect locked hero without breaking active equipped loadout!
+          this.previewHeroId = c.id;
+          sound.playTone({ freq: 240, endFreq: 190, duration: 0.07, gain: 0.05 });
+        }
+        this.renderHeroesStationModal();
+      });
+      grid.appendChild(card);
+    }
+
+    this.modalBox.querySelector('#jump-armory-btn').addEventListener('click', () => this.renderWeaponsStationModal());
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+  }
+
+  renderWeaponsStationModal() {
+    const activeHero = getCharacterById(this.save.selectedHeroId);
+    const viewWeaponId = this.previewWeaponId || this.save.selectedWeaponId;
+    const activeWeapon = getWeaponById(viewWeaponId);
+    const weaponUnlocked = this.save.unlockedWeapons.includes(activeWeapon.id);
+    const affinity = getWeaponAffinity(activeHero, activeWeapon.id);
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow">RIVENDELL • ARMORY OF THE LAST HOMELY HOUSE</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">Choose Weapon for ${activeHero.name} (${this.save.unlockedWeapons.length} / ${WEAPONS.length} Unlocked)</h2>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="jump-heroes-btn" class="ghost-btn">⚔ Change Hero</button>
+          <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Test in Courtyard (${this.controlScheme.back})</button>
+        </div>
+      </div>
+
+      <div class="weapon-filter-row" id="modal-weapon-filters"></div>
+      <div class="armory-grid-large" id="modal-weapon-grid"></div>
+
+      <div class="hero-detail">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+          <h3 style="font-family:var(--font-display);color:var(--gold-bright);font-size:18px;">${activeWeapon.icon} ${activeWeapon.name} <span style="font-size:12px;color:var(--muted);font-family:var(--font-body);">(${activeWeapon.category})</span></h3>
+          <span style="color:${affinity.color};font-weight:700;font-size:12.5px;">${affinity.label}</span>
+        </div>
+        ${
+          weaponUnlocked
+            ? ''
+            : `<div class="lock-badge" style="font-size:12px;padding:6px 10px;margin-bottom:10px;">🔒 ${activeWeapon.unlockHint}</div>`
+        }
+        <div class="stat-chips" style="margin-bottom:10px;">
+          <div class="stat-chip"><span>Attack DMG</span><b>${Math.round(activeWeapon.stats.attackDamage * affinity.dmgMult)}</b></div>
+          <div class="stat-chip"><span>Special DMG</span><b>${Math.round(activeWeapon.stats.specialDamage * affinity.dmgMult)}</b></div>
+          <div class="stat-chip"><span>Weapon Crit</span><b>+${Math.round(activeWeapon.stats.critChance * 100)}%</b></div>
+        </div>
+        <div class="kit-list">
+          <div class="kit-item"><b>Attack (${this.controlScheme.attack}) — ${activeWeapon.attackName}:</b> ${activeWeapon.attackStyle} &nbsp;<span style="color:#fde047;">(${this.controlScheme.charge} for Charged Strike!)</span></div>
+          <div class="kit-item"><b>Special (${this.controlScheme.special}) — ${activeWeapon.specialName}:</b> ${activeWeapon.specialDesc}</div>
+          <div class="kit-item"><b>Cast (${this.controlScheme.cast}) — ${activeWeapon.castName}:</b> ${activeWeapon.castDesc}</div>
+        </div>
+      </div>
+    `;
+
+    const filterRow = this.modalBox.querySelector('#modal-weapon-filters');
+    for (const grp of WEAPON_GROUPS) {
+      const pill = document.createElement('button');
+      pill.className = `filter-pill ${this.activeWeaponGroup === grp.id ? 'active' : ''}`;
+      pill.textContent = grp.label;
+      pill.addEventListener('click', () => {
+        this.activeWeaponGroup = grp.id;
+        this.renderWeaponsStationModal();
+      });
+      filterRow.appendChild(pill);
+    }
+
+    const wGrid = this.modalBox.querySelector('#modal-weapon-grid');
+    const filtered =
+      this.activeWeaponGroup === 'all'
+        ? WEAPONS
+        : WEAPONS.filter((w) => w.group === this.activeWeaponGroup);
+
+    for (const w of filtered) {
+      const unlocked = this.save.unlockedWeapons.includes(w.id);
+      const selected = (this.previewWeaponId || this.save.selectedWeaponId) === w.id;
+      const equipped = this.save.selectedWeaponId === w.id;
+      const wAff = getWeaponAffinity(activeHero, w.id);
+      const affShort = wAff.tier === 'signature' ? '★ Best Fit' : wAff.tier === 'good' ? '✦ Good Fit' : 'Standard';
+
+      const card = document.createElement('button');
+      card.className = `armory-card ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}`;
+      card.innerHTML = `
+        <div class="armory-card-top"><span>${w.icon} ${w.shortName}${equipped ? ' ✓' : ''}</span></div>
+        <div class="armory-card-cat">${w.category}</div>
+        <div style="font-size:11px;font-weight:700;color:${unlocked ? wAff.color : '#fca5a5'};">${unlocked ? affShort : '🔒 Boss Unlock'}</div>
+      `;
+      card.addEventListener('click', () => {
+        if (unlocked) {
+          this.previewWeaponId = null;
+          this.save.selectedWeaponId = w.id;
+          persistSave(this.save);
+          sound.playTone({ freq: 580, endFreq: 860, duration: 0.08, gain: 0.07 });
+          if (this.onSelectionChange) {
+            this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+          }
+        } else {
+          this.previewWeaponId = w.id;
+          sound.playTone({ freq: 240, endFreq: 190, duration: 0.07, gain: 0.05 });
+        }
+        this.renderWeaponsStationModal();
+      });
+      wGrid.appendChild(card);
+    }
+
+    this.modalBox.querySelector('#jump-heroes-btn').addEventListener('click', () => this.renderHeroesStationModal());
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+  }
+
+  renderMirrorStationModal() {
+    const activeHero = getCharacterById(this.save.selectedHeroId);
+    const heroUnlocked = this.save.unlockedHeroes.includes(activeHero.id);
+    const skills = getHeroMirrorSkills(activeHero.id);
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow" style="color:#7dd3fc;">RIVENDELL • MIRROR OF GALADRIEL</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">Permanent Hero Blessings &nbsp;<span style="font-size:15px;color:#7dd3fc;">(◆ ${this.save.mithril} Mithril)</span></h2>
+        </div>
+        <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Return to Courtyard (${this.controlScheme.back})</button>
+      </div>
+      <div class="mirror-intro" style="margin-bottom:10px;">
+        <p>Each hero has their own unique <b>Mirror of Galadriel</b> skill tree. Spend <b>Mithril Shards</b> to permanently empower the chosen companion.</p>
+      </div>
+      <div id="modal-mirror-hero-bar" class="mirror-hero-bar"></div>
+      <div class="mirror-hero-banner">
+        ${buildPortraitSVG(activeHero)}
+        <div>
+          <h3>${activeHero.name}’s Mirror Skills ${heroUnlocked ? '' : '<span class="lock-badge" style="margin-left:8px;">🔒 Locked Hero</span>'}</h3>
+          <p>${activeHero.title} — ${activeHero.passiveDesc}</p>
+        </div>
+      </div>
+      <div id="modal-mirror-grid" class="mirror-grid"></div>
+    `;
+
+    const heroBar = this.modalBox.querySelector('#modal-mirror-hero-bar');
+    for (const c of CHARACTERS) {
+      const unlocked = this.save.unlockedHeroes.includes(c.id);
+      const pill = document.createElement('button');
+      pill.className = `mirror-hero-pill ${c.id === activeHero.id ? 'active' : ''} ${unlocked ? '' : 'locked'}`;
+      pill.innerHTML = `${buildPortraitSVG(c)}<span>${c.name}${unlocked ? '' : ' 🔒'}</span>`;
+      pill.addEventListener('click', () => {
+        this.save.selectedHeroId = c.id;
+        persistSave(this.save);
+        if (this.onSelectionChange) {
+          this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+        }
+        this.renderMirrorStationModal();
+      });
+      heroBar.appendChild(pill);
+    }
+
+    const grid = this.modalBox.querySelector('#modal-mirror-grid');
+    for (const skill of skills) {
+      const rank = getHeroSkillRank(this.save, activeHero.id, skill.id);
+      const maxed = rank >= skill.maxRank;
+      const cost = skill.baseCost + rank * skill.costStep;
+      const canBuy = heroUnlocked && !maxed && this.save.mithril >= cost;
+
+      const card = document.createElement('div');
+      card.className = 'mirror-card';
+      card.innerHTML = `
+        <div>
+          <h4>${skill.name}</h4>
+          <p>${skill.desc}</p>
+          <div class="mirror-rank">Rank ${rank} / ${skill.maxRank}</div>
+        </div>
+        <button class="ghost-btn" ${canBuy ? '' : 'disabled'}>
+          ${!heroUnlocked ? '🔒' : maxed ? 'MAX' : `◆ ${cost}`}
+        </button>
+      `;
+      card.querySelector('button').addEventListener('click', () => {
+        if (!canBuy) return;
+        this.save.mithril -= cost;
+        setHeroSkillRank(this.save, activeHero.id, skill.id, rank + 1);
+        persistSave(this.save);
+        sound.playBoon();
+        if (this.onSelectionChange) {
+          this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+        }
+        this.renderMirrorStationModal();
+      });
+      grid.appendChild(card);
+    }
+
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+  }
+
+  renderOneRingStationModal() {
+    const unlocked = Boolean(this.save.oneRingUnlocked);
+    const on = Boolean(this.save.equipOneRing);
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow" style="color:#fde047;">RIVENDELL • PEDESTAL OF THE ONE RING</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">The Ruling Ring of Sauron</h2>
+        </div>
+        <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Return to Courtyard (${this.controlScheme.back})</button>
+      </div>
+      <div class="one-ring-shrine-box">
+        <div class="one-ring-emblem">💍</div>
+        <p style="max-width:560px;color:#e2e8f0;line-height:1.55;">
+          <i>“One Ring to rule them all, One Ring to find them…”</i><br/>
+          When slipped onto your finger in combat (<b>Press ${this.controlScheme.ring}</b>), you enter the Unseen World for <b>6 seconds</b>: enemies lose sight of you, movement surges, and all strikes gain <b>+120% Power &amp; guaranteed Critical Hits</b> — at the cost of steadily draining your life force.
+        </p>
+        ${
+          unlocked
+            ? `<button id="modal-toggle-ring-btn" class="ring-toggle-btn ${on ? '' : 'off'}" style="padding:12px 24px;font-size:14px;">
+                💍 ${on ? `CARRYING THE ONE RING (Press ${this.controlScheme.ring} in Runs)` : 'SEALED IN RIVENDELL (Select to Carry)'}
+              </button>`
+            : `<div class="lock-badge" style="font-size:13px;padding:10px 18px;">🔒 SEALED — Vanquish Sauron in Mordor (Act IV) to claim The One Ring for future runs.</div>`
+        }
+      </div>
+    `;
+
+    const toggleBtn = this.modalBox.querySelector('#modal-toggle-ring-btn');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        this.save.equipOneRing = !this.save.equipOneRing;
+        persistSave(this.save);
+        sound.playOneRing(this.save.equipOneRing);
+        if (this.onSelectionChange) {
+          this.onSelectionChange(this.save.selectedHeroId, this.save.selectedWeaponId);
+        }
+        this.renderOneRingStationModal();
+      });
+    }
+
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+  }
+
+  renderCodexStationModal() {
+    const b = this.save.defeatedBosses;
+    const st = this.save.stats;
+
+    this.modalBox.innerHTML = `
+      <div class="station-modal-bar">
+        <div>
+          <div class="eyebrow" style="color:#f472b6;">RIVENDELL • ELROND'S CHRONICLE</div>
+          <h2 style="font-family:var(--font-display);color:var(--gold-bright);">The Quest to Mordor &amp; Four Bosses</h2>
+        </div>
+        <button id="station-close-btn" class="primary-cta" style="padding:8px 16px;font-size:12px;">Return to Courtyard (${this.controlScheme.back})</button>
+      </div>
+      <div class="codex-content">
+        <div>
+          <div class="boss-tracker-card">
+            <h4>Act I Boss: Corrupted Boromir (Amon Hen) <span class="${b.boromir ? 'badge-done' : 'badge-todo'}">${b.boromir ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
+            <p>Boromir falls under the Ring’s spell and hunts Frodo &amp; Sam! Protect both Hobbits at all costs while breaking his Uruk-hai ambush. <b>Unlocks Boromir, Blade &amp; Shield, and Twin Blades!</b></p>
+          </div>
+          <div class="boss-tracker-card">
+            <h4>Act II Boss: The Nazgûl (Weathertop) <span class="${b.nazgul ? 'badge-done' : 'badge-todo'}">${b.nazgul ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
+            <p>Starts as 1 Ringwraith and manifests up to 3 identical Nazgûl with separate life bars—only ONE is real! <b>Unlocks Lothlórien Greatbow &amp; Battle-Axe!</b></p>
+          </div>
+          <div class="boss-tracker-card">
+            <h4>Act III Boss: Saruman the White (Isengard) <span class="${b.saruman ? 'badge-done' : 'badge-todo'}">${b.saruman ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
+            <p>Raises immune Orthanc barriers, summons Orcs &amp; Uruk-hai, and unleashes Storm Frenzy. <b>Unlocks Gandalf, Rohirrim Sabre, Explosive Bow, Wizard Staff &amp; War-Spear!</b></p>
+          </div>
+          <div class="boss-tracker-card">
+            <h4>Act IV Boss: Sauron, The Dark Lord (Mordor) <span class="${b.sauron ? 'badge-done' : 'badge-todo'}">${b.sauron ? '✓ VANQUISHED' : 'UNDEFEATED'}</span></h4>
+            <p>Wields the Great Mace, Lidless Eye, and slips on THE ONE RING to turn invisible for devastating ambushes! <b>Unlocks Galadriel, Isildur, Greatsword, Star-Glass, War-Hammer &amp; The One Ring!</b></p>
+          </div>
+        </div>
+        <div class="hero-detail">
+          <h3 style="font-family:var(--font-display);color:var(--gold-bright);">Chronicle of Runs</h3>
+          <div class="stat-chips" style="grid-template-columns:1fr 1fr;">
+            <div class="stat-chip"><span>Runs Attempted</span><b>${st.runsAttempted}</b></div>
+            <div class="stat-chip"><span>Sauron Defeated</span><b>${st.runsCleared}</b></div>
+            <div class="stat-chip"><span>Heroes Unlocked</span><b>${this.save.unlockedHeroes.length} / 7</b></div>
+            <div class="stat-chip"><span>Weapons Unlocked</span><b>${this.save.unlockedWeapons.length} / ${WEAPONS.length}</b></div>
+          </div>
+          <div class="kit-item"><b>Rivendell Courtyard:</b> Walk to the <b>Fellowship Council</b> (West), <b>Armory</b> (East), <b>Mirror of Galadriel</b> (Southwest), <b>One Ring Pedestal</b> (Southeast), test your weapons on the <b>Training Dummy</b>, and step through the <b>Northern Gates</b> to embark!</div>
+          <div class="kit-item"><b>Hobbit Companions:</b> Seek out Frodo, Samwise, Bilbo, and Merry &amp; Pippin’s Supply Cart between chambers—bonus sanctuaries never reduce your 3 combat rooms!</div>
+          <div style="margin-top:12px;">${this.buildControlsReferenceHTML()}</div>
+        </div>
+      </div>
+    `;
+
+    this.modalBox.querySelector('#station-close-btn').addEventListener('click', () => this.closeStationModal());
+  }
+
+  // ---------------- IN-RUN HUD ----------------
+
+  showHUD(player) {
+    this.hubHud.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    document.getElementById('hud-portrait').innerHTML = buildPortraitSVG(player.character);
+    document.getElementById('hud-hero-name').textContent = `${player.character.name} • ${player.weapon.shortName}`;
+    const ringSlot = document.getElementById('slot-ring');
+    const ringHint = document.getElementById('hud-ring-hint');
+    if (player.hasOneRing) {
+      ringSlot.classList.remove('hidden');
+      ringHint.classList.remove('hidden');
+    } else {
+      ringSlot.classList.add('hidden');
+      ringHint.classList.add('hidden');
+    }
+    this.setControlScheme(this.controlScheme, { player });
+  }
+
+  updateHUD(state) {
+    const { player, biome, gold, mithrilEarned, bossShared, boonsCollected } = state;
+
+    const roomName = state.layout ? ` • ${state.layout.label}` : '';
+    document.getElementById('hud-biome').textContent = `ACT ${biome.actNumber} • ${biome.shortName.toUpperCase()}`;
+    document.getElementById('hud-chamber').textContent = state.isBossRoom
+      ? `BOSS CHAMBER${roomName}`
+      : state.isBonusRoom
+      ? `Bonus Sanctuary (${state.combatWinsInAct} / 3 Combats Cleared)`
+      : `Combat ${Math.min(3, state.combatWinsInAct + 1)} / 3${roomName}`;
+    document.getElementById('hud-gold').textContent = gold;
+    document.getElementById('hud-mithril').textContent = mithrilEarned;
+
+    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+    const shPct = Math.max(0, Math.min(100, (player.shield / player.maxHp) * 100));
+    document.getElementById('hud-hp-fill').style.width = `${hpPct}%`;
+    document.getElementById('hud-shield-fill').style.width = `${shPct}%`;
+    document.getElementById('hud-hp-text').textContent =
+      player.shield > 0
+        ? `${Math.ceil(player.hp)} / ${player.maxHp} (+${Math.ceil(player.shield)})`
+        : `${Math.ceil(player.hp)} / ${player.maxHp}`;
+
+    document.getElementById('hud-defiances').textContent = '🔥'.repeat(player.deathDefiances);
+
+    this.setCooldownOverlay('slot-special', player.specialCd, player.weapon.stats.specialCooldown);
+    this.setCooldownOverlay('slot-cast', player.castCd, player.weapon.stats.castCooldown * state.mods.castCdMult);
+    this.setCooldownOverlay('slot-dash', player.dashCd, player.character.stats.dashCooldown * state.mods.dashCdMult);
+
+    if (player.hasOneRing) {
+      const ringEl = document.getElementById('slot-ring');
+      ringEl.classList.toggle('active', player.ringActive);
+      if (player.ringActive) {
+        this.setCooldownOverlay('slot-ring', player.ringMaxDuration - player.ringTimer, player.ringMaxDuration);
+      } else {
+        this.setCooldownOverlay('slot-ring', player.ringCooldown, player.ringMaxCooldown);
+      }
+    }
+
+    const bossHud = document.getElementById('boss-hud');
+    const singleBar = document.getElementById('boss-single-bar');
+    const multiBars = document.getElementById('boss-multi-bars');
+    const allyBars = document.getElementById('boss-ally-bars');
+
+    if (bossShared && bossShared.hp > 0) {
+      bossHud.classList.remove('hidden');
+      const ringTag = bossShared.sauronRingActive ? ' • 💍 ONE RING ACTIVE!' : '';
+      const immuneTag = bossShared.immune ? ' • 🛡️ IMMUNE (SLAY MINIONS!)' : bossShared.frenzy ? ' • 🔥 FRENZY' : '';
+
+      if (bossShared.bossId === 'nazgul' && bossShared.nazgulBars && bossShared.nazgulBars.length > 1) {
+        singleBar.classList.add('hidden');
+        multiBars.classList.remove('hidden');
+        document.getElementById('boss-name').textContent = `THE NAZGÛL (${bossShared.nazgulBars.length} WRAITHS)`;
+        document.getElementById('boss-subtitle').textContent = bossShared.immune
+          ? '🛡️ IMMUNE — Defeat the summoned Barrow-Wights!'
+          : bossShared.frenzy
+          ? '🔥 WRAITH FRENZY — Only ONE is real!'
+          : 'Only ONE is real — find the true Ringwraith!';
+        multiBars.innerHTML = bossShared.nazgulBars
+          .map((bar, idx) => {
+            const pct = Math.max(0, Math.min(100, (bar.hp / bar.maxHp) * 100));
+            return `
+              <div class="nazgul-bar-card">
+                <div class="nazgul-bar-label"><span>NAZGÛL ${idx + 1}</span><span>${bossShared.immune ? '🛡️' : '?'}</span></div>
+                <div class="nazgul-bar-track"><div class="nazgul-bar-fill" style="width:${pct}%;${bossShared.immune ? 'background:linear-gradient(90deg,#0284c7,#7dd3fc);' : ''}"></div></div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        singleBar.classList.remove('hidden');
+        multiBars.classList.add('hidden');
+        document.getElementById('boss-name').textContent = bossShared.name;
+        document.getElementById('boss-subtitle').textContent = bossShared.subtitle + ringTag + immuneTag;
+        const barFill = document.getElementById('boss-bar-fill');
+        barFill.style.width = `${Math.max(0, (bossShared.hp / bossShared.maxHp) * 100)}%`;
+        barFill.style.background = bossShared.sauronRingActive
+          ? 'linear-gradient(90deg, #b45309, #fbbf24, #fef08a)'
+          : bossShared.immune
+          ? 'linear-gradient(90deg, #0284c7, #7dd3fc)'
+          : bossShared.frenzy
+          ? 'linear-gradient(90deg, #b91c1c, #f97316, #fde047)'
+          : 'linear-gradient(90deg, #991b1b, #ef4444, #f97316)';
+        document.getElementById('boss-hp-text').textContent = bossShared.sauronRingActive
+          ? `💍 ONE RING — ${Math.ceil(bossShared.hp)} / ${bossShared.maxHp}`
+          : bossShared.immune
+          ? `🛡️ IMMUNE — ${Math.ceil(bossShared.hp)} / ${bossShared.maxHp}`
+          : `${Math.ceil(bossShared.hp)} / ${bossShared.maxHp}`;
+      }
+
+      if (state.protectedAllies && state.protectedAllies.length > 0) {
+        allyBars.classList.remove('hidden');
+        allyBars.innerHTML = state.protectedAllies
+          .map((ally) => {
+            const pct = Math.max(0, Math.min(100, (ally.hp / ally.maxHp) * 100));
+            return `
+              <div class="ally-bar-card">
+                <div class="ally-bar-label"><span>🛡 PROTECT ${ally.name.toUpperCase()}</span><span>${Math.ceil(ally.hp)} / ${ally.maxHp}</span></div>
+                <div class="ally-bar-track"><div class="ally-bar-fill" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        allyBars.classList.add('hidden');
+      }
+    } else if (state.isMiniBossRoom && state.miniBossRef && !state.miniBossRef.dead) {
+      const mb = state.miniBossRef;
+      bossHud.classList.remove('hidden');
+      singleBar.classList.remove('hidden');
+      multiBars.classList.add('hidden');
+      allyBars.classList.add('hidden');
+      document.getElementById('boss-name').textContent = `👑 ${mb.name.toUpperCase()}`;
+      document.getElementById('boss-subtitle').textContent = `${mb.subtitle} • Defeat for Noldor Forge Reward!`;
+      const barFill = document.getElementById('boss-bar-fill');
+      barFill.style.width = `${Math.max(0, (mb.hp / mb.maxHp) * 100)}%`;
+      barFill.style.background = 'linear-gradient(90deg, #9a3412, #f59e0b, #fde047)';
+      const armorTxt = mb.armor > 0 ? ` (🛡 ${Math.ceil(mb.armor)} Armor)` : '';
+      document.getElementById('boss-hp-text').textContent = `${Math.ceil(mb.hp)} / ${mb.maxHp}${armorTxt}`;
+    } else {
+      bossHud.classList.add('hidden');
+      allyBars.classList.add('hidden');
+    }
+
+    const boonWrap = document.getElementById('hud-boons');
+    const sig = boonsCollected.map((b) => b.name).join('|');
+    if (boonWrap.dataset.sig !== sig) {
+      boonWrap.dataset.sig = sig;
+      boonWrap.innerHTML = boonsCollected
+        .map((b) => `<span class="boon-pill" style="border-color:${b.color};color:${b.color};">${b.name}</span>`)
+        .join('');
+    }
+  }
+
+  setCooldownOverlay(slotId, remaining, total) {
+    const el = document.querySelector(`#${slotId} .cd-overlay`);
+    if (!el) return;
+    const pct = total > 0 ? Math.max(0, Math.min(100, (remaining / total) * 100)) : 0;
+    el.style.height = `${pct}%`;
+  }
+
+  // ---------------- IN-RUN MODALS ----------------
+
+  openBoonModal(giverId, state, options = {}) {
+    this.hideCelebration();
+    const { giver, choices, isMiniBossReward, isBossReward } = generateBoonChoices(
+      giverId,
+      state.rarityBonus,
+      state.player,
+      state.ownedSkills || {},
+      options
+    );
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.add('station-modal');
+    this.modalBox.scrollTop = 0;
+
+    const ownedList = Object.values(state.ownedSkills || {});
+    const exclusiveSummary = Object.values(EXCLUSIVE_GROUPS)
+      .map((grp) => {
+        const held = ownedList.find((e) => e.def.exclusiveGroup === grp.id);
+        return `<span class="slot-tracker-pill ${held ? 'filled' : ''}"><b>${grp.label}:</b> ${
+          held ? `${held.def.name}${held.def.maxRank > 1 ? ` (Lv.${held.rank})` : ''}` : 'Empty'
+        }</span>`;
+      })
+      .join('');
+
+    const isSpecial = isMiniBossReward || isBossReward;
+    const headerTitle = isBossReward
+      ? `🏆 BOSS TRIUMPH • ${giver.name.toUpperCase()}`
+      : isMiniBossReward
+      ? `👑 NOLDOR FORGE & ${giver.name.toUpperCase()}`
+      : giver.name;
+    const headerEyebrow = isBossReward
+      ? `BOSS VICTORY REWARD • RARE+ GUARANTEED FOR ${state.player.character.name.toUpperCase()} (${state.player.weapon.shortName.toUpperCase()})`
+      : isMiniBossReward
+      ? `MINI-BOSS SUPERIOR REWARD • RARE+ GUARANTEED FOR ${state.player.character.name.toUpperCase()} (${state.player.weapon.shortName.toUpperCase()})`
+      : `${giver.epithet.toUpperCase()} • TAILORED FOR ${state.player.character.name.toUpperCase()} (${state.player.weapon.shortName.toUpperCase()})`;
+
+    this.modalBox.innerHTML = `
+      <div class="modal-header">
+        ${buildEmblemSVG(isSpecial ? '#fbbf24' : giver.color, isBossReward ? '🏆' : isMiniBossReward ? '⚒' : '★')}
+        <div>
+          <div class="eyebrow" style="color:${isSpecial ? '#fde047' : giver.color};">${headerEyebrow}</div>
+          <h2>${headerTitle}</h2>
+          <p class="modal-quote">${isSpecial ? '“Master-crafted in the ancient forges of Eregion — reshape your weapon and strike down the Shadow!”' : giver.quote}</p>
+        </div>
+      </div>
+      <div class="choice-grid" id="boon-choices"></div>
+      <div class="active-slots-bar">
+        <div class="active-slots-title">ACTIVE EXCLUSIVE SLOTS (CANNOT COMBINE TWO OF THE SAME TYPE):</div>
+        <div class="active-slots-row">${exclusiveSummary}</div>
+      </div>
+    `;
+
+    let picked = false;
+    const grid = this.modalBox.querySelector('#boon-choices');
+    for (const c of choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `choice-card ${c.isUpgrade ? 'upgrade-card' : ''} ${c.conflictWith ? 'conflict-card' : ''} ${
+        c.exclusiveGroup === 'weapon_moveset' ? 'moveset-card' : ''
+      }`;
+      btn.style.borderColor = c.conflictWith ? '#f97316' : c.isUpgrade ? '#4ade80' : c.rarity.color;
+
+      let statusBanner = '';
+      if (c.isUpgrade) {
+        statusBanner = `<div class="skill-banner banner-upgrade">⬆ UPGRADE EXISTING SKILL (Lv.${c.currentRank} → Lv.${c.nextRank})</div>`;
+      } else if (c.exclusiveGroup === 'weapon_moveset') {
+        statusBanner = `<div class="skill-banner banner-moveset">⚒ WEAPON MOVESET TRANSFORMATION</div>`;
+      } else if (c.sameFamilyOwned) {
+        statusBanner = `<div class="skill-banner banner-synergy">✦ ENHANCES ${c.familyLabel.toUpperCase()} (Stacks with ${c.sameFamilyOwned})</div>`;
+      }
+
+      let conflictBanner = '';
+      if (c.conflictWith) {
+        conflictBanner = `<div class="skill-banner banner-conflict">⚠ INCOMPATIBLE WITH "${c.conflictWith}" — Picking this REPLACES it!</div>`;
+      } else if (c.exclusiveMeta && !c.isUpgrade) {
+        conflictBanner = `<div class="skill-banner banner-exclusive">🔒 EXCLUSIVE (${c.exclusiveMeta.label}) — Cannot use with: ${c.incompatibleList.join(', ')}</div>`;
+      }
+
+      btn.innerHTML = `
+        <span class="choice-tag" style="color:${c.rarity.color};">${c.rarity.label} • ${c.slot.toUpperCase()}</span>
+        ${statusBanner}
+        <h3>${c.name}</h3>
+        <p>${c.desc}</p>
+        ${conflictBanner}
+      `;
+      btn.addEventListener('click', () => {
+        if (picked) return;
+        picked = true;
+        const res = applyBoonChoice(state, c);
+        sound.playBoon();
+        if (res.replacedName) {
+          this.showToast(`Replaced "${res.replacedName}" with "${c.name}"!`);
+        } else if (c.exclusiveGroup === 'weapon_moveset') {
+          this.showToast(`⚒ Weapon Moveset Transformed: ${c.name}!`);
+        } else if (res.newRank > 1) {
+          this.showToast(`⬆ Upgraded ${c.name} to Lv.${res.newRank}!`);
+        }
+        this.closeModal();
+        this.onResumeCombat();
+      });
+      grid.appendChild(btn);
+    }
+  }
+
+  openHobbitModal(npc, state) {
+    const enc = npc.encounter;
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.remove('station-modal');
+
+    this.modalBox.innerHTML = `
+      <div class="modal-header">
+        ${buildEmblemSVG(enc.color, '❧')}
+        <div>
+          <div class="eyebrow" style="color:${enc.color};">${enc.title.toUpperCase()}</div>
+          <h2>${enc.name}</h2>
+          <p class="modal-quote">${enc.quote}</p>
+        </div>
+      </div>
+      <div class="choice-grid" id="hobbit-choices"></div>
+    `;
+
+    const grid = this.modalBox.querySelector('#hobbit-choices');
+    for (const offer of enc.offers) {
+      const btn = document.createElement('button');
+      btn.className = 'choice-card';
+      btn.innerHTML = `
+        <span class="choice-tag" style="color:${enc.color};">${offer.tag}</span>
+        <h3>${offer.name}</h3>
+        <p>${offer.desc}</p>
+      `;
+      btn.addEventListener('click', () => {
+        const prevMax = state.player.maxHp;
+        offer.apply(state.player, state.baseMods || state.mods, state);
+        if (state.player.maxHp !== prevMax) {
+          state.baseMaxHp = (state.baseMaxHp || prevMax) + (state.player.maxHp - prevMax);
+        }
+        recomputeRunModifiers(state);
+        npc.used = true;
+        sound.playBoon();
+        this.closeModal();
+        this.onResumeCombat();
+      });
+      grid.appendChild(btn);
+    }
+  }
+
+  openShopModal(npc, state) {
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.remove('station-modal');
+    const boughtIds = npc.boughtIds || (npc.boughtIds = new Set());
+
+    const render = () => {
+      this.modalBox.innerHTML = `
+        <div class="modal-header">
+          ${buildEmblemSVG(SHIRE_SHOP.color, '⚖')}
+          <div>
+            <div class="eyebrow" style="color:${SHIRE_SHOP.color};">${SHIRE_SHOP.title.toUpperCase()} • SILVER PENNIES: ◉ ${state.gold}</div>
+            <h2>${SHIRE_SHOP.name}</h2>
+            <p class="modal-quote">${SHIRE_SHOP.quote}</p>
+          </div>
+        </div>
+        <div class="choice-grid" id="shop-choices"></div>
+        <div class="modal-actions">
+          <button id="shop-close" class="primary-cta">LEAVE CART ➔</button>
+        </div>
+      `;
+
+      const grid = this.modalBox.querySelector('#shop-choices');
+      for (const item of SHIRE_SHOP.items) {
+        const owned = boughtIds.has(item.id);
+        const canAfford = !owned && state.gold >= item.cost;
+        const btn = document.createElement('button');
+        btn.className = 'choice-card';
+        btn.disabled = !canAfford;
+        btn.innerHTML = `
+          <span class="choice-tag" style="color:${SHIRE_SHOP.color};">${owned ? 'PURCHASED' : 'SHIRE SUPPLY'}</span>
+          <h3>${item.name}</h3>
+          <p>${item.desc}</p>
+          <div class="choice-cost">${owned ? '✓ Taken' : `◉ ${item.cost} Silver Pennies`}</div>
+        `;
+        btn.addEventListener('click', () => {
+          if (!canAfford) return;
+          state.gold -= item.cost;
+          const prevMax = state.player.maxHp;
+          item.apply(state.player, state.baseMods || state.mods, state);
+          if (state.player.maxHp !== prevMax) {
+            state.baseMaxHp = (state.baseMaxHp || prevMax) + (state.player.maxHp - prevMax);
+          }
+          recomputeRunModifiers(state);
+          boughtIds.add(item.id);
+          sound.playBoon();
+          render();
+        });
+        grid.appendChild(btn);
+      }
+
+      this.modalBox.querySelector('#shop-close').addEventListener('click', () => {
+        this.closeModal();
+        this.onResumeCombat();
+      });
+    };
+
+    render();
+  }
+
+  openPauseModal(state) {
+    this.activePauseState = state;
+    this.activeStationId = null;
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.remove('station-modal');
+    this.modalBox.innerHTML = `
+      <div class="modal-header">
+        ${buildEmblemSVG('#f4d06f', '⚔')}
+        <div>
+          <div class="eyebrow">PAUSED</div>
+          <h2>${state.player.character.name} • ${state.player.weapon.name}</h2>
+          <p class="modal-quote">${state.biome.name} — Chamber ${state.chamber}/${state.biome.chambers}</p>
+        </div>
+      </div>
+      <div class="kit-list" style="margin-bottom:14px;">
+        <div class="kit-item"><b>Boons Active:</b> ${state.boonsCollected.map((b) => b.name).join(', ') || 'None yet'}</div>
+        <div class="kit-item"><b>Foes Slain:</b> ${state.kills} &nbsp;|&nbsp; <b>Mithril Earned:</b> ◆ ${state.mithrilEarned}</div>
+      </div>
+      ${this.buildControlsReferenceHTML()}
+      <div class="modal-actions">
+        <button id="pause-hub" class="ghost-btn">Retreat to Rivendell (Keep Mithril)</button>
+        <button id="pause-resume" class="primary-cta">RESUME BATTLE (${this.controlScheme.back})</button>
+      </div>
+    `;
+    this.modalBox.querySelector('#pause-resume').addEventListener('click', () => {
+      this.closeModal();
+      this.onResumeCombat();
+    });
+    this.modalBox.querySelector('#pause-hub').addEventListener('click', () => {
+      if (!state.mithrilBanked) {
+        this.save.mithril += state.mithrilEarned;
+        state.mithrilBanked = true;
+      }
+      persistSave(this.save);
+      this.closeModal();
+      this.onReturnHub();
+    });
+  }
+
+  openRunSummary(victory, state) {
+    this.hideCelebration();
+    persistSave(this.save);
+    this.modalOverlay.classList.remove('hidden');
+    this.modalBox.classList.remove('station-modal');
+    const title = victory ? 'MORDOR VANQUISHED!' : state.defeatReason ? 'THE FELLOWSHIP BROKE' : 'FALLEN IN BATTLE';
+    const sub = victory
+      ? 'Sauron has fallen and light returns to Middle-earth!'
+      : state.defeatReason || `Fell at ${state.biome.name} (Combat ${Math.min(3, state.combatWinsInAct + 1)}/3)`;
+
+    const unlockHtml =
+      state.newUnlocks.length > 0
+        ? `<div class="kit-item" style="border-color:#fde047;background:rgba(251,191,36,0.12);margin-bottom:14px;">
+            <b>NEW UNLOCKS:</b><br/>${state.newUnlocks.map((u) => `✦ ${u}`).join('<br/>')}
+          </div>`
+        : '';
+
+    this.modalBox.innerHTML = `
+      <div class="modal-header">
+        ${buildEmblemSVG(victory ? '#fde047' : '#ef4444', victory ? '♛' : '☠')}
+        <div>
+          <div class="eyebrow" style="color:${victory ? '#fde047' : '#f87171'};">${victory ? 'VICTORY' : 'RETURN TO RIVENDELL'}</div>
+          <h2>${title}</h2>
+          <p class="modal-quote">${sub}</p>
+        </div>
+      </div>
+      ${unlockHtml}
+      <div class="stat-chips" style="margin-bottom:16px;">
+        <div class="stat-chip"><span>Hero &amp; Arm</span><b>${state.player.character.name} (${state.player.weapon.shortName})</b></div>
+        <div class="stat-chip"><span>Foes Slain</span><b>${state.kills}</b></div>
+        <div class="stat-chip"><span>Mithril Gained</span><b>◆ ${state.mithrilEarned}</b></div>
+      </div>
+      <div class="modal-actions">
+        <button id="summary-hub" class="primary-cta">RETURN TO RIVENDELL ➔</button>
+      </div>
+    `;
+
+    this.modalBox.querySelector('#summary-hub').addEventListener('click', () => {
+      this.closeModal();
+      this.onReturnHub();
+    });
+  }
+
+  closeModal() {
+    this.activeStationId = null;
+    this.activePauseState = null;
+    this.modalOverlay.classList.add('hidden');
+    this.modalBox.classList.remove('station-modal');
+  }
+
+  showCelebration(cel) {
+    if (!this.celebrationBanner) return;
+    const inner = document.getElementById('celebration-inner');
+    const crest = document.getElementById('celebration-crest');
+    const eyebrow = document.getElementById('celebration-eyebrow');
+    const title = document.getElementById('celebration-title');
+    const sub = document.getElementById('celebration-subtitle');
+    const rewards = document.getElementById('celebration-rewards');
+
+    const isBoss = cel.type === 'boss_victory';
+    const isMb = cel.type === 'miniboss_clear';
+
+    inner.className = `celebration-inner ${isBoss ? 'celebration-boss' : isMb ? 'celebration-miniboss' : 'celebration-room'}`;
+    crest.textContent = isBoss ? '🏆' : isMb ? '👑' : '✦';
+    eyebrow.textContent = cel.eyebrow || '';
+    title.textContent = cel.title || 'CHAMBER CLEARED!';
+    sub.textContent = cel.subtitle || '';
+
+    const chips = [];
+    if (cel.mithril > 0) {
+      chips.push(`<span class="cel-chip cel-mithril">◆ +${cel.mithril} Mithril Shards</span>`);
+    }
+    if (cel.unlocks && cel.unlocks.length > 0) {
+      for (const u of cel.unlocks) {
+        chips.push(`<span class="cel-chip cel-unlock">✦ ${u}</span>`);
+      }
+    }
+    rewards.innerHTML = chips.join('');
+
+    // Restart CSS entrance animation cleanly
+    this.celebrationBanner.classList.remove('hidden');
+    inner.style.animation = 'none';
+    void inner.offsetWidth;
+    inner.style.animation = '';
+  }
+
+  hideCelebration() {
+    if (this.celebrationBanner) {
+      this.celebrationBanner.classList.add('hidden');
+    }
+  }
+
+  showBossIntro(def) {
+    document.getElementById('boss-intro-sub').textContent = def.subtitle;
+    document.getElementById('boss-intro-title').textContent = def.name;
+    document.getElementById('boss-intro-quote').textContent = def.quote;
+    this.bossIntro.classList.remove('hidden');
+    clearTimeout(this._bossTimer);
+    this._bossTimer = setTimeout(() => {
+      this.bossIntro.classList.add('hidden');
+    }, 2650);
+  }
+
+  showToast(message) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = message;
+    this.toastContainer.appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+}

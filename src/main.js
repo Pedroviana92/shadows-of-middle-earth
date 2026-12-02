@@ -1,0 +1,234 @@
+import { loadSave, persistSave } from './engine/save.js';
+import { VFXManager } from './engine/particles.js';
+import { GameRenderer } from './engine/renderer.js';
+import { CombatEngine } from './engine/combat.js';
+import { InputManager } from './engine/input.js';
+import { GameUI } from './ui/ui.js';
+import { sound } from './engine/audio.js';
+
+const canvas = document.getElementById('game-canvas');
+const renderer = new GameRenderer(canvas);
+const vfx = new VFXManager();
+const save = loadSave();
+
+let mode = 'hub'; // 'hub' | 'run'
+
+function embarkFromHub() {
+  const heroId = save.selectedHeroId;
+  const weaponId = save.selectedWeaponId;
+  if (!save.unlockedHeroes.includes(heroId)) {
+    ui.showToast('Selected hero is locked! Visit the Fellowship Council to choose an unlocked hero.');
+    return;
+  }
+  if (!save.unlockedWeapons.includes(weaponId)) {
+    ui.showToast('Selected weapon is locked! Visit the Armory of Rivendell to choose an unlocked weapon.');
+    return;
+  }
+  mode = 'run';
+  ui.closeModal();
+  sound.playBoon();
+  combat.startRun(heroId, weaponId, Boolean(save.oneRingUnlocked && save.equipOneRing));
+  ui.showHUD(combat.state.player);
+}
+
+function enterRivendellHub() {
+  mode = 'hub';
+  ui.closeModal();
+  combat.enterHub(save.selectedHeroId, save.selectedWeaponId);
+  ui.showHubHUD(combat.state);
+}
+
+const ui = new GameUI({
+  save,
+  onStartRun: () => embarkFromHub(),
+  onReturnHub: () => enterRivendellHub(),
+  onResumeCombat: () => {
+    if (combat.state) combat.state.hitStop = 0;
+    combat.paused = false;
+  },
+  onSelectionChange: (heroId, weaponId) => {
+    if (mode === 'hub' && combat.state && combat.state.isHub) {
+      combat.refreshHubLoadout(heroId, weaponId);
+      ui.refreshHubHUD(combat.state);
+    }
+  },
+  onOpenHubStationFromBtn: (stationId) => {
+    if (mode !== 'hub') return;
+    if (stationId === 'embark') {
+      embarkFromHub();
+      return;
+    }
+    combat.pauseForModal();
+    ui.openHubStationModal(stationId);
+  },
+});
+
+const combat = new CombatEngine({
+  vfx,
+  save,
+  callbacks: {
+    onOpenBoon: (giverId, opts) => ui.openBoonModal(giverId, combat.state, opts),
+    onOpenHobbit: (npc) => ui.openHobbitModal(npc, combat.state),
+    onOpenShop: (npc) => ui.openShopModal(npc, combat.state),
+    onOpenHubStation: (stationId) => ui.openHubStationModal(stationId),
+    onHubEmbark: () => embarkFromHub(),
+    onBossIntro: (def) => ui.showBossIntro(def),
+    onCelebration: (cel) => {
+      ui.showCelebration(cel);
+      input.vibrate(cel && cel.kind === 'boss' ? 240 : 110, 0.4, 0.7);
+    },
+    onCelebrationEnd: () => ui.hideCelebration(),
+    onRunEnd: (victory, state) => ui.openRunSummary(victory, state),
+    onToast: (msg) => ui.showToast(msg),
+    onRumble: (dur, weak, strong) => input.vibrate(dur, weak, strong),
+  },
+});
+
+const input = new InputManager({
+  onModeChange: (scheme) => {
+    combat.setInputMode(scheme.mode);
+    ui.setControlScheme(scheme, combat.state);
+  },
+  onToast: (msg) => ui.showToast(msg),
+});
+
+function handleCloseModalAction() {
+  if (ui.modalOverlay.classList.contains('hidden')) return;
+  if (mode === 'hub') {
+    ui.closeModal();
+    combat.paused = false;
+    return;
+  }
+  if (document.getElementById('pause-resume') || document.getElementById('shop-close')) {
+    ui.closeModal();
+    combat.paused = false;
+  }
+}
+
+function handleTogglePauseAction() {
+  if (mode === 'hub') {
+    handleCloseModalAction();
+    return;
+  }
+  if (!combat.paused) {
+    combat.paused = true;
+    ui.openPauseModal(combat.state);
+  } else {
+    handleCloseModalAction();
+  }
+}
+
+function setupInputs() {
+  window.addEventListener('resize', () => renderer.resize());
+  renderer.resize();
+
+  window.addEventListener('keydown', (e) => {
+    input.notifyKeyboardActivity();
+    combat.keys.add(e.code);
+
+    if (e.code === 'Escape') {
+      handleTogglePauseAction();
+      return;
+    }
+
+    if (combat.paused) return;
+
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      e.preventDefault();
+      combat.tryDash();
+    } else if (e.code === 'KeyJ' && !e.repeat) {
+      combat.beginAttackHold();
+    } else if (e.code === 'KeyK') {
+      combat.trySpecial();
+    } else if (e.code === 'KeyQ') {
+      combat.tryCast();
+    } else if (e.code === 'KeyR') {
+      combat.toggleOneRing();
+    } else if (e.code === 'KeyE') {
+      combat.tryInteract();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    combat.keys.delete(e.code);
+    if (e.code === 'KeyJ') {
+      combat.releaseAttackHold();
+    }
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    input.notifyMouseActivity(e.clientX, e.clientY, false);
+    combat.mouse.sx = e.clientX;
+    combat.mouse.sy = e.clientY;
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    input.notifyMouseActivity(e.clientX, e.clientY, true);
+    if (combat.paused) return;
+    combat.mouse.sx = e.clientX;
+    combat.mouse.sy = e.clientY;
+    if (e.button === 0) {
+      combat.mouse.leftDown = true;
+      combat.beginAttackHold();
+    } else if (e.button === 2) {
+      combat.trySpecial();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) {
+      combat.mouse.leftDown = false;
+      combat.releaseAttackHold();
+    }
+  });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  document.getElementById('btn-pause').addEventListener('click', () => {
+    if (mode === 'run' && !combat.paused) {
+      combat.paused = true;
+      ui.openPauseModal(combat.state);
+    }
+  });
+
+  window.addEventListener('beforeunload', () => persistSave(save));
+}
+
+window.__LOTR_GAME__ = { combat, save, ui, input, enterRivendellHub, embarkFromHub };
+
+setupInputs();
+ui.setControlScheme(input.getScheme(), combat.state);
+enterRivendellHub();
+
+let lastTime = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  try {
+    const modalOpen = !ui.modalOverlay.classList.contains('hidden');
+    input.poll(dt, {
+      combat,
+      ui,
+      mode,
+      modalOpen,
+      onTogglePause: handleTogglePauseAction,
+      onCloseModal: handleCloseModalAction,
+    });
+    combat.setGamepadState(input.state);
+
+    if (combat.state) {
+      combat.update(dt, renderer);
+      renderer.render(combat.state, dt);
+      if (mode === 'run') {
+        ui.updateHUD(combat.state);
+      } else {
+        ui.updateHubHUD(combat.state);
+      }
+    }
+  } catch (err) {
+    console.error('Game loop error:', err);
+  }
+}
+requestAnimationFrame(loop);

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shadows of Middle-earth — Lord of the Rings Action Roguelike</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <!-- Top-Center Boss Bar -->
+    <div id="boss-hud" class="hidden">
+      <div class="boss-header">
+        <span id="boss-name">THE NAZGÛL</span>
+        <span id="boss-subtitle">Servants of the Nine • Amon Sûl</span>
+      </div>
+      <div id="boss-single-bar" class="boss-bar-frame">
+        <div id="boss-bar-fill"></div>
+        <span id="boss-hp-text"></span>
+      </div>
+      <div id="boss-multi-bars" class="boss-multi-bars hidden"></div>
+      <div id="boss-ally-bars" class="boss-ally-bars hidden"></div>
+    </div>
+
+    <!-- Top-Left Controls Quick Hint (dynamically updates for Keyboard & Mouse / PS5 DualSense / Gamepad) -->
+    <div class="hud-top-left">
+      <div class="controls-pill" id="hud-controls-pill">
+        <span class="input-mode-badge" id="hud-input-badge">⌨ Keyboard &amp; Mouse</span>
+        <span><b>WASD</b> Move</span>
+        <span><b>LMB / J</b> Attack / <b>Hold</b> Charge</span>
+        <span><b>RMB / K</b> Special</span>
+        <span><b>Q</b> Cast</span>
+        <span><b>SPACE</b> Dash</span>
+        <span><b>E</b> Interact</span>
+        <span id="hud-ring-hint" class="hidden ring-gold"><b>R</b> One Ring</span>
+      </div>
+    </div>
+
+    <!-- Top-Right Chamber & Currency -->
+    <div class="hud-top-right">
+      <div class="chamber-badge">
+        <div id="hud-biome">ACT I • WEATHERTOP</div>
+        <div id="hud-chamber">Chamber 1 / 4</div>
+      </div>
+      <div class="currency-row">
+        <span class="cur gold" title="Silver Pennies">◉ <b id="hud-gold">0</b></span>
+        <span class="cur mithril" title="Mithril Shards">◆ <b id="hud-mithril">0</b></span>
+        <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
+        <button id="btn-pause" class="icon-btn" title="Pause / Return to Rivendell">☰</button>
+      </div>
+    </div>
+
+    <!-- Bottom-Left Hades Player Bar -->
+    <div class="hud-bottom-left">
+      <div id="hud-portrait" class="hero-medallion"></div>
+      <div class="vitals-col">
+        <div class="hero-name-row">
+          <span id="hud-hero-name">Aragorn</span>
+          <span id="hud-defiances" class="defiance-icons"></span>
+        </div>
+        <div class="hp-bar-outer">
+          <div id="hud-hp-fill"></div>
+          <div id="hud-shield-fill"></div>
+          <span id="hud-hp-text">115 / 115</span>
+        </div>
+        <div class="ability-bar">
+          <div class="ability-slot" id="slot-attack">
+            <span class="key">LMB</span>
+            <span class="lbl">Attack</span>
+            <div class="cd-overlay"></div>
+          </div>
+          <div class="ability-slot" id="slot-special">
+            <span class="key">RMB</span>
+            <span class="lbl">Special</span>
+            <div class="cd-overlay"></div>
+          </div>
+          <div class="ability-slot" id="slot-cast">
+            <span class="key">Q</span>
+            <span class="lbl">Cast</span>
+            <div class="cd-overlay"></div>
+          </div>
+          <div class="ability-slot" id="slot-dash">
+            <span class="key">SPC</span>
+            <span class="lbl">Dash</span>
+            <div class="cd-overlay"></div>
+          </div>
+          <div class="ability-slot ring-slot hidden" id="slot-ring">
+            <span class="key">R</span>
+            <span class="lbl">One Ring</span>
+            <div class="cd-overlay"></div>
+          </div>
+        </div>
+        <div id="hud-boons" class="boon-pills"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-container"></div>
+
+  <!-- Boss Intro Banner -->
+  <div id="boss-intro" class="hidden">
+    <div class="boss-intro-inner">
+      <div id="boss-intro-sub" class="boss-intro-sub"></div>
+      <h2 id="boss-intro-title"></h2>
+      <p id="boss-intro-quote"></p>
+    </div>
+  </div>
+
+  <!-- Room Cleared & Joyful Boss Achievement Celebration Banner -->
+  <div id="celebration-banner" class="hidden">
+    <div id="celebration-inner" class="celebration-inner">
+      <div class="celebration-crest" id="celebration-crest">✦</div>
+      <div id="celebration-eyebrow" class="celebration-eyebrow"></div>
+      <h2 id="celebration-title"></h2>
+      <p id="celebration-subtitle"></p>
+      <div id="celebration-rewards" class="celebration-rewards"></div>
+    </div>
+  </div>
+
+  <!-- Rivendell Playable In-Game Courtyard HUD -->
+  <div id="hub-hud" class="hidden">
+    <div class="hub-hud-top-left">
+      <div class="rivendell-banner">
+        <div class="eyebrow">THE HOUSE OF ELROND • RIVENDELL COURTYARD</div>
+        <h1 class="rivendell-title">SHADOWS OF MIDDLE-EARTH</h1>
+      </div>
+      <div class="controls-pill" id="hub-controls-pill">
+        <span class="input-mode-badge" id="hub-input-badge">⌨ Keyboard &amp; Mouse</span>
+        <span><b>WASD</b> Walk Courtyard</span>
+        <span><b>LMB / Hold</b> Test Weapon on Dummy</span>
+        <span><b>RMB</b> Special</span>
+        <span><b>Q</b> Cast</span>
+        <span><b>SPACE</b> Dash</span>
+        <span><b>E</b> Interact at Stations</span>
+      </div>
+    </div>
+
+    <div class="hub-hud-top-right">
+      <div class="currency-row">
+        <span class="cur mithril" title="Mithril Shards">◆ Mithril: <b id="hub-mithril">0</b></span>
+        <button id="hub-mute-btn" class="icon-btn" title="Toggle Sound">🔊</button>
+      </div>
+      <div class="hub-quick-nav">
+        <button class="hub-nav-pill" data-station="heroes" title="Fellowship Council (West)">⚔ Council</button>
+        <button class="hub-nav-pill" data-station="weapons" title="Armory of Rivendell (East)">🗡 Armory</button>
+        <button class="hub-nav-pill" data-station="mirror" title="Mirror of Galadriel (Southwest)">✦ Mirror</button>
+        <button class="hub-nav-pill" data-station="one_ring" title="Pedestal of the One Ring (Southeast)">💍 Ring</button>
+        <button class="hub-nav-pill" data-station="codex" title="Elrond's Chronicle (South)">📜 Chronicle</button>
+        <button id="btn-hub-embark" class="hub-embark-pill" data-station="embark" title="Gates of Rivendell (North)">➔ Embark</button>
+      </div>
+    </div>
+
+    <div class="hub-hud-bottom-left">
+      <div id="hub-portrait" class="hero-medallion"></div>
+      <div class="hub-loadout-info">
+        <div class="hub-loadout-name" id="hub-hero-label">Aragorn • Sword</div>
+        <div class="hub-loadout-sub" id="hub-weapon-sub">★ Signature Weapon</div>
+        <div class="hub-loadout-stats" id="hub-stats-row"></div>
+      </div>
+    </div>
+
+    <button id="hub-interact-prompt" class="hub-interact-prompt hidden">
+      <span class="prompt-key" id="hub-interact-key">E</span>
+      <span id="hub-interact-text">Interact</span>
+    </button>
+  </div>
+
+  <!-- Dynamic Modal (Rivendell Stations, Boons, Hobbits, Shire Shop, Pause, Run Summary) -->
+  <div id="modal-overlay" class="overlay hidden">
+    <div id="modal-box" class="modal-box"></div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
