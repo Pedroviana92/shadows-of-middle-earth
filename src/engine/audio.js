@@ -134,7 +134,7 @@ class SoundEngine {
       masterGain.connect(this.ctx.destination);
       this.master = comp;
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -164,32 +164,38 @@ class SoundEngine {
   }) {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (detune) osc.detune.setValueAtTime(detune, now);
-    if (endFreq !== null) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
-    }
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(gain, now + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    try {
+      const now = ctx.currentTime + Math.max(0, delay);
+      const safeAttack = Math.max(0.002, Math.min(attack, duration * 0.45));
+      const safeDur = Math.max(safeAttack + 0.015, duration);
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, freq), now);
+      if (detune) osc.detune.setValueAtTime(detune, now);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + safeDur);
+      }
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(Math.max(0.0002, gain), now + safeAttack);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
 
-    if (filterFreq) {
-      const f = ctx.createBiquadFilter();
-      f.type = filterType;
-      f.frequency.setValueAtTime(filterFreq, now);
-      osc.connect(f);
-      f.connect(g);
-    } else {
-      osc.connect(g);
-    }
+      if (filterFreq) {
+        const f = ctx.createBiquadFilter();
+        f.type = filterType;
+        f.frequency.setValueAtTime(Math.max(40, filterFreq), now);
+        osc.connect(f);
+        f.connect(g);
+      } else {
+        osc.connect(g);
+      }
 
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + duration + 0.03);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + safeDur + 0.03);
+    } catch {
+      // Ignore transient Web Audio scheduling issues on Safari/Firefox tab transitions
+    }
   }
 
   playNoise({
@@ -487,7 +493,8 @@ class SoundEngine {
 
     const tick = () => {
       if (this.muted || !this.ctx || !this.isMusicPlaying) return;
-      if (this.ctx.state === 'suspended') return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (this.ctx.state !== 'running') return;
       const step = this.musicStep;
       const mNote = theme.melody[step % theme.melody.length];
       const bNote = theme.bass ? theme.bass[step % theme.bass.length] : null;

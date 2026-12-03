@@ -236,7 +236,32 @@ function setupInputs() {
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
 
-  window.addEventListener('pointerdown', () => sound.unlock(), { passive: true });
+  // Safari, Firefox & Chrome AudioContext unlock on any direct user gesture
+  const unlockAudio = () => sound.unlock();
+  window.addEventListener('pointerdown', unlockAudio, { passive: true });
+  window.addEventListener('mousedown', unlockAudio, { passive: true });
+  window.addEventListener('touchstart', unlockAudio, { passive: true });
+
+  // Prevent stuck movement/charge when alt-tabbing or losing window focus in Safari/Chrome/Firefox
+  const releaseAllInputs = () => {
+    combat.keys.clear();
+    if (combat.mouse.leftDown) {
+      combat.mouse.leftDown = false;
+      combat.releaseAttackHold();
+    }
+  };
+  window.addEventListener('blur', releaseAllInputs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) releaseAllInputs();
+  });
+
+  // Prevent HUD buttons from keeping focus so pressing SPACE to Dash never re-clicks Mute/Controls in Firefox/Safari!
+  document.addEventListener('click', (e) => {
+    const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button') : null;
+    if (btn && !btn.closest('#modal-box') && !btn.closest('#title-panel')) {
+      btn.blur();
+    }
+  });
 
   window.addEventListener('keydown', (e) => {
     sound.unlock();
@@ -250,8 +275,18 @@ function setupInputs() {
 
     if (combat.paused) return;
 
-    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    // Prevent arrow keys & Space from scrolling or clicking focused UI buttons during gameplay in Safari/Firefox
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'Space'
+    ) {
       e.preventDefault();
+    }
+
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       combat.tryDash();
     } else if (e.code === 'KeyJ' && !e.repeat) {
       combat.beginAttackHold();
@@ -273,17 +308,24 @@ function setupInputs() {
     }
   });
 
+  const getCanvasCoords = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+  };
+
   canvas.addEventListener('mousemove', (e) => {
-    input.notifyMouseActivity(e.clientX, e.clientY, false);
-    combat.mouse.sx = e.clientX;
-    combat.mouse.sy = e.clientY;
+    const { sx, sy } = getCanvasCoords(e);
+    input.notifyMouseActivity(sx, sy, false);
+    combat.mouse.sx = sx;
+    combat.mouse.sy = sy;
   });
 
   canvas.addEventListener('mousedown', (e) => {
-    input.notifyMouseActivity(e.clientX, e.clientY, true);
+    const { sx, sy } = getCanvasCoords(e);
+    input.notifyMouseActivity(sx, sy, true);
     if (combat.paused) return;
-    combat.mouse.sx = e.clientX;
-    combat.mouse.sy = e.clientY;
+    combat.mouse.sx = sx;
+    combat.mouse.sy = sy;
     if (e.button === 0) {
       combat.mouse.leftDown = true;
       combat.beginAttackHold();

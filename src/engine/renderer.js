@@ -58,10 +58,51 @@ export function getArenaPolygon(scale = 1, bounds = ARENA) {
   ];
 }
 
+// Cross-browser CanvasRenderingContext2D.roundRect polyfill for older Safari (<15.4) & Firefox (<112)
+export function ensureCanvasRoundRect(ctx) {
+  if (!ctx || typeof ctx.roundRect === 'function') return;
+  ctx.roundRect = function roundRectPolyfill(x, y, w, h, radii = 0) {
+    let tl = 0;
+    let tr = 0;
+    let br = 0;
+    let bl = 0;
+    if (typeof radii === 'number') {
+      tl = tr = br = bl = Math.max(0, radii);
+    } else if (Array.isArray(radii)) {
+      if (radii.length === 1) tl = tr = br = bl = Math.max(0, radii[0] || 0);
+      else if (radii.length === 2) {
+        tl = br = Math.max(0, radii[0] || 0);
+        tr = bl = Math.max(0, radii[1] || 0);
+      } else {
+        tl = Math.max(0, radii[0] || 0);
+        tr = Math.max(0, radii[1] || 0);
+        br = Math.max(0, radii[2] || 0);
+        bl = Math.max(0, radii[3] || 0);
+      }
+    }
+    const maxR = Math.min(Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+    tl = Math.min(tl, maxR);
+    tr = Math.min(tr, maxR);
+    br = Math.min(br, maxR);
+    bl = Math.min(bl, maxR);
+    this.moveTo(x + tl, y);
+    this.lineTo(x + w - tr, y);
+    if (tr > 0) this.quadraticCurveTo(x + w, y, x + w, y + tr);
+    this.lineTo(x + w, y + h - br);
+    if (br > 0) this.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+    this.lineTo(x + bl, y + h);
+    if (bl > 0) this.quadraticCurveTo(x, y + h, x, y + h - bl);
+    this.lineTo(x, y + tl);
+    if (tl > 0) this.quadraticCurveTo(x, y, x + tl, y);
+    this.closePath();
+  };
+}
+
 export class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    ensureCanvasRoundRect(this.ctx);
     this.time = 0;
     this.camera = { x: 0, y: 0, shakeX: 0, shakeY: 0, zoom: 1 };
     this.width = 0;
@@ -70,8 +111,8 @@ export class GameRenderer {
 
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(320, window.innerWidth || 1280);
+    const h = Math.max(240, window.innerHeight || 720);
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.canvas.style.width = `${w}px`;

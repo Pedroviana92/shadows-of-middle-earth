@@ -237,17 +237,39 @@ export class InputManager {
   vibrate(durationMs = 70, weakMagnitude = 0.25, strongMagnitude = 0.45) {
     if (!this.getScheme().isController) return;
     const gp = this.getActiveGamepad();
-    if (!gp || !gp.vibrationActuator || typeof gp.vibrationActuator.playEffect !== 'function') return;
+    if (!gp) return;
+    const weak = Math.max(0, Math.min(1, weakMagnitude));
+    const strong = Math.max(0, Math.min(1, strongMagnitude));
     try {
-      gp.vibrationActuator.playEffect('dual-rumble', {
-        startDelay: 0,
-        duration: durationMs,
-        weakMagnitude: Math.max(0, Math.min(1, weakMagnitude)),
-        strongMagnitude: Math.max(0, Math.min(1, strongMagnitude)),
-      });
+      // Chrome / Edge / Safari 17+ dual-rumble actuator
+      if (gp.vibrationActuator && typeof gp.vibrationActuator.playEffect === 'function') {
+        gp.vibrationActuator.playEffect('dual-rumble', {
+          startDelay: 0,
+          duration: durationMs,
+          weakMagnitude: weak,
+          strongMagnitude: strong,
+        });
+      } else if (gp.hapticActuators && gp.hapticActuators[0] && typeof gp.hapticActuators[0].pulse === 'function') {
+        // Mozilla Firefox legacy hapticActuators API
+        gp.hapticActuators[0].pulse(Math.max(weak, strong), durationMs);
+      }
     } catch {
       // Ignore browsers/devices without haptic support
     }
+  }
+
+  // Decode Firefox/Linux raw HID DualSense/DualShock HAT-switch D-Pad axis (axes[9])
+  decodeHatDpad(hatVal) {
+    if (typeof hatVal !== 'number' || Math.abs(hatVal) > 1.05) {
+      return { up: false, down: false, left: false, right: false };
+    }
+    // Standard USB HID 8-way hat mapped to [-1.0 .. +1.0]:
+    // -1.0 = N, -0.71 = NE, -0.43 = E, -0.14 = SE, +0.14 = S, +0.43 = SW, +0.71 = W, +1.0 = NW
+    const up = hatVal <= -0.65 || hatVal >= 0.92;
+    const right = hatVal >= -0.8 && hatVal <= -0.05;
+    const down = hatVal >= -0.22 && hatVal <= 0.5;
+    const left = hatVal >= 0.35 && hatVal <= 1.05;
+    return { up, down, left, right };
   }
 
   // Called once per frame from main loop
@@ -267,10 +289,11 @@ export class InputManager {
     }
 
     const padType = detectControllerType(gp.id);
+    const isRawFirefoxPS = padType === 'ps5' && gp.mapping !== 'standard';
     this.connectedGamepadType = padType;
     this.connectedGamepadName = gp.id || '';
 
-    // Read Left Stick (move) + D-Pad fallback
+    // Read Left Stick (move) + D-Pad fallback (supports both W3C standard & Firefox raw HID HAT switch!)
     let lx = gp.axes[0] || 0;
     let ly = gp.axes[1] || 0;
     const lMag = Math.hypot(lx, ly);
@@ -283,10 +306,17 @@ export class InputManager {
       ly = (ly / lMag) * scaled;
     }
 
-    const dpadUp = this.isButtonPressed(gp, 12);
-    const dpadDown = this.isButtonPressed(gp, 13);
-    const dpadLeft = this.isButtonPressed(gp, 14);
-    const dpadRight = this.isButtonPressed(gp, 15);
+    let dpadUp = this.isButtonPressed(gp, 12);
+    let dpadDown = this.isButtonPressed(gp, 13);
+    let dpadLeft = this.isButtonPressed(gp, 14);
+    let dpadRight = this.isButtonPressed(gp, 15);
+    if (isRawFirefoxPS && gp.axes && gp.axes.length >= 10 && !dpadUp && !dpadDown && !dpadLeft && !dpadRight) {
+      const hat = this.decodeHatDpad(gp.axes[9]);
+      dpadUp = hat.up;
+      dpadDown = hat.down;
+      dpadLeft = hat.left;
+      dpadRight = hat.right;
+    }
 
     if (!modalOpen && lx === 0 && ly === 0 && (dpadUp || dpadDown || dpadLeft || dpadRight)) {
       lx = (dpadRight ? 1 : 0) - (dpadLeft ? 1 : 0);
@@ -299,8 +329,9 @@ export class InputManager {
     }
 
     // Read Right Stick (twin-stick aiming)
+    // On Firefox raw HID DualSense (macOS/Linux), Right Stick Y is often on axes[5] while axes[3]/[4] are L2/R2 triggers!
     let rx = gp.axes[2] || 0;
-    let ry = gp.axes[3] || 0;
+    let ry = isRawFirefoxPS && gp.axes.length >= 6 ? gp.axes[5] || 0 : gp.axes[3] || 0;
     const rMag = Math.hypot(rx, ry);
     const aimActive = rMag >= 0.24;
     if (!aimActive) {
@@ -311,17 +342,19 @@ export class InputManager {
       ry /= rMag;
     }
 
-    // Standard W3C Gamepad mapping (exact PS5 DualSense / DualShock / Xbox layout)
-    // 0: Cross(✕)/A, 1: Circle(○)/B, 2: Square(□)/X, 3: Triangle(△)/Y
-    // 4: L1/LB, 5: R1/RB, 6: L2/LT, 7: R2/RT, 9: Options/Menu
-    const cross = this.isButtonPressed(gp, 0);
-    const circle = this.isButtonPressed(gp, 1);
-    const square = this.isButtonPressed(gp, 2);
+    // W3C Standard mapping (Chrome, Edge, Safari, Windows Firefox) vs Firefox macOS/Linux Raw HID DualSense mapping!
+    // Standard: 0=Cross(✕), 1=Circle(○), 2=Square(□), 3=Triangle(△), 4=L1, 5=R1, 6=L2, 7=R2, 9=Options
+    // Raw PS5:  0=Square(□), 1=Cross(✕), 2=Circle(○), 3=Triangle(△), 4=L1, 5=R1, 6=L2, 7=R2, 9=Options
+    const cross = this.isButtonPressed(gp, isRawFirefoxPS ? 1 : 0);
+    const circle = this.isButtonPressed(gp, isRawFirefoxPS ? 2 : 1);
+    const square = this.isButtonPressed(gp, isRawFirefoxPS ? 0 : 2);
     const triangle = this.isButtonPressed(gp, 3);
     const l1 = this.isButtonPressed(gp, 4);
     const r1 = this.isButtonPressed(gp, 5);
-    const l2 = this.isButtonPressed(gp, 6, 0.35);
-    const r2 = this.isButtonPressed(gp, 7, 0.35);
+    const l2AxisPressed = isRawFirefoxPS && gp.axes.length >= 5 && typeof gp.axes[3] === 'number' && gp.axes[3] > -0.25 && gp.axes[3] !== 0;
+    const r2AxisPressed = isRawFirefoxPS && gp.axes.length >= 5 && typeof gp.axes[4] === 'number' && gp.axes[4] > -0.25 && gp.axes[4] !== 0;
+    const l2 = this.isButtonPressed(gp, 6, 0.35) || l2AxisPressed;
+    const r2 = this.isButtonPressed(gp, 7, 0.35) || r2AxisPressed;
     const options = this.isButtonPressed(gp, 9);
 
     const attackBtn = square || r2;
@@ -518,7 +551,11 @@ export class InputManager {
     this.focusedEl = el;
     if (el.classList) el.classList.add('gp-focus');
     if (typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      try {
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch {
+        el.scrollIntoView(false);
+      }
     }
   }
 
